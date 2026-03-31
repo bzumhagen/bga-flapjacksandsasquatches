@@ -1228,6 +1228,43 @@ class Game extends \Bga\GameFramework\Table
                 "equipment_type" => $subtype,
             ],
         );
+
+        // Remove any active modifiers that are removable by this equipment
+        $equip_def_id = $card_def["id"];
+        $removable_modifiers = self::getObjectListFromDB(
+            "SELECT pm.modifier_id, pm.card_id, c.card_type_arg
+             FROM player_modifiers pm
+             JOIN card c ON pm.card_id = c.card_id
+             WHERE pm.player_id = $target_id",
+        );
+        $player_name = self::getPlayerNameById($target_id);
+        foreach ($removable_modifiers as $mod) {
+            $mod_def = $this->jack_cards[intval($mod["card_type_arg"])];
+            if (
+                isset($mod_def["removable_by"]) &&
+                $mod_def["removable_by"] == $equip_def_id
+            ) {
+                self::DbQuery(
+                    "DELETE FROM player_modifiers WHERE modifier_id = " .
+                        $mod["modifier_id"],
+                );
+                $this->cards->moveCard($mod["card_id"], "discard");
+                self::notifyAllPlayers(
+                    "modifierRemoved",
+                    clienttranslate(
+                        '${card_name} is removed by ${player_name}\'s ${equipment_name}',
+                    ),
+                    [
+                        "player_id" => $target_id,
+                        "player_name" => $player_name,
+                        "card_name" => $mod_def["name"],
+                        "card_id" => $mod["card_id"],
+                        "card_type_arg" => $mod_def["id"],
+                        "equipment_name" => $card_def["name"],
+                    ],
+                );
+            }
+        }
     }
 
     /**

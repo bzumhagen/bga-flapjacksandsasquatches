@@ -179,6 +179,7 @@ $this->jack_cards = [
         ),
         "modifier" => -1,
         "persistent" => true,
+        "preventable_by" => 9,
         "removable_by" => 9,
         "qty" => 4,
         "sprite_position" => 22, // Row 2, Col 4
