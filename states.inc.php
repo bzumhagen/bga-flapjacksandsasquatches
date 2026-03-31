@@ -254,7 +254,7 @@ $machinestates = [
             '${actplayer} reviews chopping roll results',
         ),
         "descriptionmyturn" => clienttranslate(
-            '${you}: review your chopping roll results',
+            '${you} review your chopping roll results',
         ),
         "type" => "activeplayer",
         "args" => "argChoppingRollResult",

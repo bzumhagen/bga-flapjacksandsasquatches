@@ -29,15 +29,12 @@ export class Game {
 
     // Stock objects for different card areas
     this.playerHand = null;
-    this.equipmentStocks = {};
-    this.modifierStocks = {};
-    this.helpStocks = {};
+    this.inPlayStocks = {};
     this.cutPileStocks = {};
     this.treeStocks = {};
     this.chopTokenStocks = {};
 
     // Track current game state
-    this.pendingTarget = null;
 
     // Animation manager
     this.animationManager = new BgaAnimations.Manager({
@@ -64,6 +61,7 @@ export class Game {
       type: "fj-jack-card",
       cardWidth: this.cardWidth,
       cardHeight: this.cardHeight,
+      cardBorderRadius: "5px",
       getId: (card) => card.id,
       isCardVisible: (card) => !!card.card_type_arg,
       setupDiv: (card, div) => {
@@ -79,13 +77,13 @@ export class Game {
           "url(" + g_gamethemeurl + "img/red_cards.jpg)";
         div.style.backgroundPosition =
           (col * 100) / 8 + "% " + (row * 100) / 4 + "%";
-        div.style.backgroundSize = 9 * this.cardWidth + "px auto";
+        div.style.backgroundSize = "900% auto";
       },
       setupBackDiv: (card, div) => {
         div.style.backgroundImage =
           "url(" + g_gamethemeurl + "img/red_cards.jpg)";
         div.style.backgroundPosition = "100% 0%";
-        div.style.backgroundSize = 9 * this.cardWidth + "px auto";
+        div.style.backgroundSize = "900% auto";
       },
     });
 
@@ -94,6 +92,7 @@ export class Game {
       type: "fj-tree-card",
       cardWidth: this.cardWidth,
       cardHeight: this.cardHeight,
+      cardBorderRadius: "5px",
       getId: (card) => card.id,
       isCardVisible: (card) => !!card.card_type_arg,
       setupDiv: (card, div) => {
@@ -108,13 +107,13 @@ export class Game {
         div.style.backgroundImage =
           "url(" + g_gamethemeurl + "img/tree_cards.jpg)";
         div.style.backgroundPosition = (col * 100) / 3 + "% " + row * 100 + "%";
-        div.style.backgroundSize = 4 * this.cardWidth + "px auto";
+        div.style.backgroundSize = "400% auto";
       },
       setupBackDiv: (card, div) => {
         div.style.backgroundImage =
           "url(" + g_gamethemeurl + "img/tree_cards.jpg)";
         div.style.backgroundPosition = "100% 100%";
-        div.style.backgroundSize = 4 * this.cardWidth + "px auto";
+        div.style.backgroundSize = "400% auto";
       },
     });
 
@@ -175,25 +174,9 @@ export class Game {
         "</div>" +
         '<div class="card_area_wrap">' +
         '<div class="card_area_label">' +
-        _("Equipment") +
+        _("In Play") +
         "</div>" +
-        '<div class="equipment_area" id="equipment_area_' +
-        player_id +
-        '"></div>' +
-        "</div>" +
-        '<div class="card_area_wrap">' +
-        '<div class="card_area_label">' +
-        _("Help") +
-        "</div>" +
-        '<div class="help_area" id="help_area_' +
-        player_id +
-        '"></div>' +
-        "</div>" +
-        '<div class="card_area_wrap">' +
-        '<div class="card_area_label">' +
-        _("Modifiers") +
-        "</div>" +
-        '<div class="modifier_area" id="modifier_area_' +
+        '<div class="in_play_area" id="in_play_area_' +
         player_id +
         '"></div>' +
         "</div>" +
@@ -248,6 +231,27 @@ export class Game {
 
     this.bga.gameArea.getElement().insertAdjacentHTML("beforeend", html);
 
+    // Event delegation for switch tags tree selection
+    $("flapjacksandsasquatches_game_area").addEventListener("click", (evt) => {
+      var cardEl = evt.target.closest(".fj-tree-card.selectable");
+      if (!cardEl || !cardEl.dataset.switchSide) return;
+      var cutTreeId = cardEl.id.replace("fj-tree-card-", "");
+      this.onSelectSwitchTree(cardEl.dataset.switchSide, cutTreeId);
+    });
+
+    // Event delegation for player area clicks (target selection)
+    $("opponent_areas").addEventListener("click", (evt) => {
+      var playerArea = evt.target.closest(".player_area.selectable");
+      if (!playerArea) return;
+      if (!this.bga.actions.checkAction("actSelectTarget", true)) return;
+      evt.preventDefault();
+      evt.stopPropagation();
+      var target_id = playerArea.id.replace("player_", "").replace("_area", "");
+      this.bga.actions.performAction("actSelectTarget", {
+        target_id: target_id,
+      });
+    });
+
     // Setup player boards and per-player stocks
     for (var player_id in gamedatas.players) {
       var player = gamedatas.players[player_id];
@@ -263,17 +267,25 @@ export class Game {
       }
 
       // Create per-player card stocks
-      this.equipmentStocks[player_id] = new BgaCards.LineStock(
+      this.inPlayStocks[player_id] = new BgaCards.LineStock(
         this.jackCardManager,
-        $("equipment_area_" + player_id),
-      );
-      this.helpStocks[player_id] = new BgaCards.LineStock(
-        this.jackCardManager,
-        $("help_area_" + player_id),
-      );
-      this.modifierStocks[player_id] = new BgaCards.LineStock(
-        this.jackCardManager,
-        $("modifier_area_" + player_id),
+        $("in_play_area_" + player_id),
+        {
+          sort: (a, b) => {
+            var defA = this.gamedatas.jackCards[a.card_type_arg];
+            var defB = this.gamedatas.jackCards[b.card_type_arg];
+            var typeWeights = { equipment: 1, help: 2, plus_minus: 3 };
+            var tA = defA ? typeWeights[defA.type] || 0 : 0;
+            var tB = defB ? typeWeights[defB.type] || 0 : 0;
+            if (tA !== tB) return tA - tB;
+            // Axe equipment always first
+            var axeA = defA && defA.subtype === "axe" ? 0 : 1;
+            var axeB = defB && defB.subtype === "axe" ? 0 : 1;
+            if (axeA !== axeB) return axeA - axeB;
+            // Within same group, sort by card id (play order)
+            return Number(a.id) - Number(b.id);
+          },
+        },
       );
       this.cutPileStocks[player_id] = new BgaCards.LineStock(
         this.treeCardManager,
@@ -378,7 +390,7 @@ export class Game {
     if (gamedatas.equipment) {
       for (var i in gamedatas.equipment) {
         var eq = gamedatas.equipment[i];
-        this.equipmentStocks[eq.player_id].addCard({
+        this.inPlayStocks[eq.player_id].addCard({
           id: eq.card_id,
           card_type_arg: eq.card_type_arg,
         });
@@ -388,7 +400,7 @@ export class Game {
     if (gamedatas.helpCards) {
       for (var i in gamedatas.helpCards) {
         var h = gamedatas.helpCards[i];
-        this.helpStocks[h.player_id].addCard({
+        this.inPlayStocks[h.player_id].addCard({
           id: h.card_id,
           card_type_arg: h.card_type_arg,
         });
@@ -398,7 +410,7 @@ export class Game {
     if (gamedatas.modifiers) {
       for (var i in gamedatas.modifiers) {
         var m = gamedatas.modifiers[i];
-        this.modifierStocks[m.player_id].addCard({
+        this.inPlayStocks[m.player_id].addCard({
           id: m.card_id,
           card_type_arg: m.card_type_arg,
         });
@@ -496,17 +508,12 @@ export class Game {
   onEnteringSelectTarget(args) {
     if (!this.bga.players.isCurrentPlayerActive()) return;
 
-    this.pendingTarget = true;
-
     var validTargets = args.valid_targets || [];
     for (var i = 0; i < validTargets.length; i++) {
       var pid = validTargets[i];
       var playerArea = $("player_" + pid + "_area");
       if (playerArea) {
         playerArea.classList.add("selectable");
-        playerArea.addEventListener("click", (evt) => {
-          this.onPlayerSelected(evt);
-        });
       }
     }
   }
@@ -515,60 +522,41 @@ export class Game {
     if (!this.bga.players.isCurrentPlayerActive()) return;
 
     this.switchTagsSelection = { myTreeId: null, targetTreeId: null };
+    this._switchTagsMyIds = {};
+    this._switchTagsTargetIds = {};
 
     var myTrees = args.my_trees || [];
     for (var i = 0; i < myTrees.length; i++) {
       var tree = myTrees[i];
-      var el = document.getElementById(
-        this.treeCardManager.getId({ id: tree.cut_tree_id }) + "",
-      );
-      if (!el) {
-        // Try the bga-cards generated element
-        el = $("cut_pile_" + this.bga.players.getCurrentPlayerId());
-        if (el)
-          el = el.querySelector('[data-card-id="' + tree.cut_tree_id + '"]');
-      }
+      var el = document.getElementById("fj-tree-card-" + tree.cut_tree_id);
       if (el) {
         el.classList.add("selectable");
-        ((treeId) => {
-          el.addEventListener("click", () => {
-            this.onSelectSwitchTree("my", treeId);
-          });
-        })(tree.cut_tree_id);
+        el.dataset.switchSide = "my";
+        this._switchTagsMyIds[tree.cut_tree_id] = true;
       }
     }
 
     var targetTrees = args.target_trees || [];
     for (var i = 0; i < targetTrees.length; i++) {
       var tree = targetTrees[i];
-      var el = document.getElementById(
-        this.treeCardManager.getId({ id: tree.cut_tree_id }) + "",
-      );
-      if (!el) {
-        el = document.querySelector(
-          '[data-card-id="' + tree.cut_tree_id + '"]',
-        );
-      }
+      var el = document.getElementById("fj-tree-card-" + tree.cut_tree_id);
       if (el) {
         el.classList.add("selectable");
-        ((treeId) => {
-          el.addEventListener("click", () => {
-            this.onSelectSwitchTree("target", treeId);
-          });
-        })(tree.cut_tree_id);
+        el.dataset.switchSide = "target";
+        this._switchTagsTargetIds[tree.cut_tree_id] = true;
       }
     }
   }
 
   onSelectSwitchTree(side, cutTreeId) {
-    if (!this.bga.actions.checkAction("actSelectTreesToSwitch")) return;
+    if (!this.bga.actions.checkAction("actSelectTreesToSwitch", true)) return;
 
     var prevId =
       side === "my"
         ? this.switchTagsSelection.myTreeId
         : this.switchTagsSelection.targetTreeId;
     if (prevId) {
-      var prevEl = document.querySelector('[data-card-id="' + prevId + '"]');
+      var prevEl = document.getElementById("fj-tree-card-" + prevId);
       if (prevEl) prevEl.classList.remove("selected");
     }
 
@@ -578,7 +566,7 @@ export class Game {
       this.switchTagsSelection.targetTreeId = cutTreeId;
     }
 
-    var el = document.querySelector('[data-card-id="' + cutTreeId + '"]');
+    var el = document.getElementById("fj-tree-card-" + cutTreeId);
     if (el) el.classList.add("selected");
 
     var btn = $("button_confirm_switch");
@@ -722,6 +710,7 @@ export class Game {
         break;
 
       case "choppingRollResult":
+        this.clearChopResultTimer();
         var rollArea = $("chop_roll_area");
         if (rollArea) rollArea.remove();
         this.chopDiceStock = null;
@@ -731,8 +720,6 @@ export class Game {
   }
 
   onLeavingSelectTarget() {
-    this.pendingTarget = false;
-
     for (var player_id in this.gamedatas.players) {
       var playerArea = $("player_" + player_id + "_area");
       if (playerArea) {
@@ -742,11 +729,16 @@ export class Game {
   }
 
   onLeavingSelectTreesToSwitch() {
-    document.querySelectorAll(".selectable").forEach(function (el) {
-      el.classList.remove("selectable");
-      el.classList.remove("selected");
-    });
+    document
+      .querySelectorAll(".fj-tree-card.selectable")
+      .forEach(function (el) {
+        el.classList.remove("selectable");
+        el.classList.remove("selected");
+        delete el.dataset.switchSide;
+      });
     this.switchTagsSelection = null;
+    this._switchTagsMyIds = null;
+    this._switchTagsTargetIds = null;
   }
 
   onUpdateActionButtons(stateName, args) {
@@ -829,10 +821,12 @@ export class Game {
           this.bga.statusBar.addActionButton(
             _("Continue"),
             () => {
+              this.clearChopResultTimer();
               this.onConfirmChopResult();
             },
             { id: "button_confirm_chop" },
           );
+          this.startChopResultTimer(5);
           break;
       }
     }
@@ -915,25 +909,6 @@ export class Game {
     });
   }
 
-  onPlayerSelected(evt) {
-    console.log("onPlayerSelected");
-
-    evt.preventDefault();
-    evt.stopPropagation();
-
-    if (!this.bga.actions.checkAction("actSelectTarget")) {
-      return;
-    }
-
-    var target_id = evt.currentTarget.id
-      .replace("player_", "")
-      .replace("_area", "");
-
-    this.bga.actions.performAction("actSelectTarget", {
-      target_id: target_id,
-    });
-  }
-
   onPlayReaction(card_id) {
     console.log("onPlayReaction: " + card_id);
 
@@ -996,6 +971,35 @@ export class Game {
     }
 
     this.bga.actions.performAction("actChopRoll");
+  }
+
+  startChopResultTimer(seconds) {
+    this.clearChopResultTimer();
+    this._chopResultCountdown = seconds;
+    this._updateChopResultButton();
+    this._chopResultTimer = setInterval(() => {
+      this._chopResultCountdown--;
+      if (this._chopResultCountdown <= 0) {
+        this.clearChopResultTimer();
+        this.onConfirmChopResult();
+      } else {
+        this._updateChopResultButton();
+      }
+    }, 1000);
+  }
+
+  clearChopResultTimer() {
+    if (this._chopResultTimer) {
+      clearInterval(this._chopResultTimer);
+      this._chopResultTimer = null;
+    }
+  }
+
+  _updateChopResultButton() {
+    var btn = $("button_confirm_chop");
+    if (btn) {
+      btn.textContent = _("Continue") + " (" + this._chopResultCountdown + ")";
+    }
   }
 
   onConfirmChopResult(evt) {
@@ -1106,12 +1110,14 @@ export class Game {
   async notif_reactionPlayed(args) {
     console.log("notif_reactionPlayed", args);
 
-    if (
-      args.player_id == this.bga.players.getCurrentPlayerId() &&
-      this.playerHand
-    ) {
-      this.playerHand.removeCard({ id: args.card_id });
-    }
+    var card = { id: args.card_id, card_type_arg: args.card_type_arg };
+    var inHand =
+      this.playerHand &&
+      this.playerHand.getCards().some((c) => c.id == args.card_id);
+    await this.discardPile.addCard(
+      card,
+      inHand ? { fromStock: this.playerHand } : undefined,
+    );
   }
 
   notif_reactionPassed(args) {
@@ -1143,11 +1149,19 @@ export class Game {
     this.chopTokenStocks[args.player_id].removeAll();
 
     var treeStock = this.treeStocks[args.player_id];
+    var existingCards = treeStock.getCards();
+    var fromCard = existingCards.length > 0 ? existingCards[0] : null;
     var card = { id: args.tree_id, card_type_arg: args.card_type_arg };
-    await this.cutPileStocks[args.player_id].addCard(card, {
-      fromStock: treeStock,
-    });
-    treeStock.removeAll();
+    if (fromCard) {
+      // Remove the active tree card first (different ID than cut_tree),
+      // then add to cut pile animating from the tree area element
+      treeStock.removeAll();
+      await this.cutPileStocks[args.player_id].addCard(card, {
+        fromElement: $("tree_area_" + args.player_id),
+      });
+    } else {
+      await this.cutPileStocks[args.player_id].addCard(card);
+    }
 
     if (this["scoreCounter_" + args.player_id]) {
       this["scoreCounter_" + args.player_id].toValue(args.new_score);
@@ -1165,24 +1179,32 @@ export class Game {
   async notif_equipmentPlaced(args) {
     console.log("notif_equipmentPlaced", args);
     var card = { id: args.card_id, card_type_arg: args.card_type_arg };
-    await this.equipmentStocks[args.player_id].addCard(card, {
-      fromStock: this.playerHand,
-    });
+    var inHand =
+      this.playerHand &&
+      this.playerHand.getCards().some((c) => c.id == args.card_id);
+    await this.inPlayStocks[args.player_id].addCard(
+      card,
+      inHand ? { fromStock: this.playerHand } : undefined,
+    );
   }
 
   async notif_equipmentDiscarded(args) {
     console.log("notif_equipmentDiscarded", args);
     var card = { id: args.card_id, card_type_arg: args.card_type_arg };
-    var stock = this.equipmentStocks[args.player_id];
+    var stock = this.inPlayStocks[args.player_id];
     await this.discardPile.addCard(card, { fromStock: stock });
   }
 
   async notif_modifierApplied(args) {
     console.log("notif_modifierApplied", args);
     var card = { id: args.card_id, card_type_arg: args.card_type_arg };
-    await this.modifierStocks[args.player_id].addCard(card, {
-      fromStock: this.playerHand,
-    });
+    var inHand =
+      this.playerHand &&
+      this.playerHand.getCards().some((c) => c.id == args.card_id);
+    await this.inPlayStocks[args.player_id].addCard(
+      card,
+      inHand ? { fromStock: this.playerHand } : undefined,
+    );
   }
 
   notif_modifierPrevented(args) {
@@ -1192,41 +1214,49 @@ export class Game {
   async notif_helpPlaced(args) {
     console.log("notif_helpPlaced", args);
     if (args.replaced_card_id) {
-      this.helpStocks[args.player_id].removeCard({ id: args.replaced_card_id });
+      this.inPlayStocks[args.player_id].removeCard({
+        id: args.replaced_card_id,
+      });
     }
     var card = { id: args.card_id, card_type_arg: args.card_type_arg };
-    await this.helpStocks[args.player_id].addCard(card, {
-      fromStock: this.playerHand,
-    });
+    var inHand =
+      this.playerHand &&
+      this.playerHand.getCards().some((c) => c.id == args.card_id);
+    await this.inPlayStocks[args.player_id].addCard(
+      card,
+      inHand ? { fromStock: this.playerHand } : undefined,
+    );
   }
 
   async notif_helpDiscarded(args) {
     console.log("notif_helpDiscarded", args);
     var card = { id: args.card_id, card_type_arg: args.card_type_arg };
-    var stock = this.helpStocks[args.player_id];
+    var stock = this.inPlayStocks[args.player_id];
     await this.discardPile.addCard(card, { fromStock: stock });
   }
 
   async notif_helpStolen(args) {
     console.log("notif_helpStolen", args);
-    var fromStock = this.helpStocks[args.target_id];
+    var fromStock = this.inPlayStocks[args.target_id];
     if (args.replaced_card_id) {
-      this.helpStocks[args.player_id].removeCard({ id: args.replaced_card_id });
-    }
-    var card = { id: args.card_id, card_type_arg: args.card_type_arg };
-    await this.helpStocks[args.player_id].addCard(card, { fromStock });
-  }
-
-  async notif_equipmentStolen(args) {
-    console.log("notif_equipmentStolen", args);
-    var fromStock = this.equipmentStocks[args.target_id];
-    if (args.replaced_card_id) {
-      this.equipmentStocks[args.player_id].removeCard({
+      this.inPlayStocks[args.player_id].removeCard({
         id: args.replaced_card_id,
       });
     }
     var card = { id: args.card_id, card_type_arg: args.card_type_arg };
-    await this.equipmentStocks[args.player_id].addCard(card, { fromStock });
+    await this.inPlayStocks[args.player_id].addCard(card, { fromStock });
+  }
+
+  async notif_equipmentStolen(args) {
+    console.log("notif_equipmentStolen", args);
+    var fromStock = this.inPlayStocks[args.target_id];
+    if (args.replaced_card_id) {
+      this.inPlayStocks[args.player_id].removeCard({
+        id: args.replaced_card_id,
+      });
+    }
+    var card = { id: args.card_id, card_type_arg: args.card_type_arg };
+    await this.inPlayStocks[args.player_id].addCard(card, { fromStock });
   }
 
   notif_axeBreakFailed(args) {
@@ -1338,7 +1368,7 @@ export class Game {
   async notif_modifierRemoved(args) {
     console.log("notif_modifierRemoved", args);
     var card = { id: args.card_id, card_type_arg: args.card_type_arg };
-    var stock = this.modifierStocks[args.player_id];
+    var stock = this.inPlayStocks[args.player_id];
     await this.discardPile.addCard(card, { fromStock: stock });
   }
 

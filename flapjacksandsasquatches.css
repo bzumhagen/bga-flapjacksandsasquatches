@@ -277,9 +277,7 @@
 }
 
 .tree_area,
-.equipment_area,
-.help_area,
-.modifier_area,
+.in_play_area,
 .cut_pile {
     flex: 1;
     min-height: 80px;
@@ -294,16 +292,8 @@
     display: grid;
 }
 
-.equipment_area {
-    flex: 2;
-}
-
-.help_area {
-    flex: 2;
-}
-
-.modifier_area {
-    flex: 2;
+.in_play_area {
+    flex: 3;
 }
 
 .cut_pile {
