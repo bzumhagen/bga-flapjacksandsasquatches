@@ -133,12 +133,30 @@
     white-space: nowrap;
 }
 
-/* Player areas */
-#player_areas {
+/* Opponent areas: compact row */
+#opponent_areas {
     display: flex;
     flex-wrap: wrap;
     gap: 10px;
     margin: 20px;
+}
+
+#opponent_areas .player_area {
+    flex: 1;
+    min-width: 250px;
+}
+
+/* Current player area: play area + hand stacked */
+#my_area {
+    margin: 10px 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+#my_area .player_area {
+    border-color: #5d8a3c;
+    background: #f0f5e8;
 }
 
 .player_area {
@@ -235,13 +253,36 @@
     flex-wrap: wrap;
 }
 
+.card_area_wrap {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+}
+
+.tree_area_wrap {
+    flex: 0 0 auto;
+}
+
+.cut_pile_wrap {
+    flex: 1 0 100%;
+}
+
+.card_area_label {
+    font-size: 10px;
+    font-weight: bold;
+    color: #888;
+    text-transform: uppercase;
+    margin-bottom: 3px;
+    padding-left: 5px;
+}
+
 .tree_area,
 .equipment_area,
 .help_area,
 .modifier_area,
 .cut_pile {
-    min-height: 120px;
-    min-width: 150px;
+    flex: 1;
+    min-height: 80px;
     border: 2px dashed #999;
     border-radius: 5px;
     padding: 10px;
@@ -249,26 +290,24 @@
 }
 
 .tree_area {
-    flex: 2;
-    min-width: 150px;
-    min-height: 200px;
+    min-width: 130px;
     display: grid;
 }
 
 .equipment_area {
-    flex: 1;
+    flex: 2;
 }
 
 .help_area {
-    flex: 1;
+    flex: 2;
 }
 
 .modifier_area {
-    flex: 1;
+    flex: 2;
 }
 
 .cut_pile {
-    flex: 1;
+    flex: 3;
 }
 
 /* bga-cards: jack card front/back */
@@ -314,7 +353,6 @@
 
 /* Current player's hand */
 #myhand_wrap {
-    margin: 20px;
     padding: 15px;
     background: #fff8dc;
     border: 2px solid #8b4513;
@@ -357,12 +395,12 @@
     grid-area: 1 / 1;
 }
 
-/* Chop token container: overlays on the tree card */
+/* Chop token container: overlays centered on the tree card, 5 per row */
 .chop_token_container {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 3px;
-    align-self: end;
+    --gap: 3px !important;
+    max-width: calc(28px * 4 + 3px * 4);
+    align-self: center;
+    justify-self: center;
     padding: 5px;
     z-index: 10;
     pointer-events: none;

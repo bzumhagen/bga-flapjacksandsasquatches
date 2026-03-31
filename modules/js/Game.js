@@ -135,17 +135,19 @@ export class Game {
       },
     });
 
-    // Build main game area HTML
-    var playerAreasHtml = "";
+    // Build main game area HTML — separate current player from opponents
+    var myAreaHtml = "";
+    var opponentAreasHtml = "";
+    var currentPlayerId = this.bga.players.getCurrentPlayerId();
     var directions = ["S", "W", "N", "E", "S2", "W2", "N2", "E2"];
-    for (var player_id in gamedatas.players) {
-      var player = gamedatas.players[player_id];
-      var dir = directions.shift();
-      playerAreasHtml +=
+
+    var buildPlayerAreaHtml = (player_id, player, dir, extraClass) => {
+      return (
         '<div id="player_' +
         player_id +
         '_area" class="player_area whiteblock playertable_' +
         dir +
+        (extraClass ? " " + extraClass : "") +
         '">' +
         '<div class="playertablename" style="color:#' +
         player.color +
@@ -156,6 +158,10 @@ export class Game {
         '" class="skip_turn_indicator"></span>' +
         "</div>" +
         '<div class="player_play_area">' +
+        '<div class="card_area_wrap tree_area_wrap">' +
+        '<div class="card_area_label">' +
+        _("Active Tree") +
+        "</div>" +
         '<div class="tree_area" id="tree_area_' +
         player_id +
         '">' +
@@ -166,20 +172,57 @@ export class Game {
         player_id +
         '"></div>' +
         "</div>" +
+        "</div>" +
+        '<div class="card_area_wrap">' +
+        '<div class="card_area_label">' +
+        _("Equipment") +
+        "</div>" +
         '<div class="equipment_area" id="equipment_area_' +
         player_id +
         '"></div>' +
+        "</div>" +
+        '<div class="card_area_wrap">' +
+        '<div class="card_area_label">' +
+        _("Help") +
+        "</div>" +
         '<div class="help_area" id="help_area_' +
         player_id +
         '"></div>' +
+        "</div>" +
+        '<div class="card_area_wrap">' +
+        '<div class="card_area_label">' +
+        _("Modifiers") +
+        "</div>" +
         '<div class="modifier_area" id="modifier_area_' +
         player_id +
         '"></div>' +
+        "</div>" +
+        '<div class="card_area_wrap cut_pile_wrap">' +
+        '<div class="card_area_label">' +
+        _("Cut Trees") +
+        "</div>" +
         '<div class="cut_pile" id="cut_pile_' +
         player_id +
         '"></div>' +
         "</div>" +
-        "</div>";
+        "</div>" +
+        "</div>"
+      );
+    };
+
+    for (var player_id in gamedatas.players) {
+      var player = gamedatas.players[player_id];
+      var dir = directions.shift();
+      if (player_id == currentPlayerId) {
+        myAreaHtml = buildPlayerAreaHtml(
+          player_id,
+          player,
+          dir,
+          "my_player_area",
+        );
+      } else {
+        opponentAreasHtml += buildPlayerAreaHtml(player_id, player, dir, "");
+      }
     }
 
     var html =
@@ -189,14 +232,17 @@ export class Game {
       '<div id="jack_deck" class="deck"></div>' +
       '<div id="discard_pile" class="deck"></div>' +
       "</div>" +
-      '<div id="player_areas">' +
-      playerAreasHtml +
-      "</div>" +
+      '<div id="my_area">' +
+      myAreaHtml +
       '<div id="myhand_wrap" class="whiteblock">' +
       "<h3>" +
       _("My hand") +
       "</h3>" +
       '<div id="myhand"></div>' +
+      "</div>" +
+      "</div>" +
+      '<div id="opponent_areas">' +
+      opponentAreasHtml +
       "</div>" +
       "</div>";
 
