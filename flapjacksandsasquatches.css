@@ -445,38 +445,64 @@
     flex-wrap: wrap;
 }
 
-/* bga-dice: flapjacks-die styling */
-.flapjacks-die {
+/* bga-dice: shared die styling */
+.fj-chop-die,
+.fj-apprentice-die {
     box-shadow: 1px 2px 4px rgba(0, 0, 0, 0.3);
 }
 
-/* All die faces: shared styling */
-.flapjacks-die .bga-dice_die-face {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    font-size: 24px;
-    font-weight: bold;
-    color: white;
-    border: 2px solid rgba(0, 0, 0, 0.2);
+.fj-chop-die.bga-dice_die,
+.fj-apprentice-die.bga-dice_die {
+    --bga-dice_border-radius: 10% !important;
 }
 
-/* Face 1-2: Break (red) */
-.flapjacks-die-face-1,
-.flapjacks-die-face-2 {
-    background: #c62828;
+/* Die faces: solid color background, sprite via ::after pseudo-element inset from edges */
+.fj-chop-die .bga-dice_die-face {
+    background: #17a36b;
+    position: relative;
+}
+.fj-apprentice-die .bga-dice_die-face {
+    background: #e24932;
+    position: relative;
 }
 
-/* Face 3: Miss (gray) */
-.flapjacks-die-face-3 {
-    background: #757575;
+.fj-chop-die .bga-dice_die-face::after,
+.fj-apprentice-die .bga-dice_die-face::after {
+    content: "";
+    position: absolute;
+    top: 10%;
+    left: 10%;
+    right: 10%;
+    bottom: 10%;
+    background-image: url("img/dice_faces.png");
+    background-size: 400% 100%;
+    background-repeat: no-repeat;
 }
 
-/* Face 4-6: Chop (green) */
-.flapjacks-die-face-4,
-.flapjacks-die-face-5,
-.flapjacks-die-face-6 {
-    background: #2e7d32;
+/* Chop die: face 1-2 = Break (sprite col 1), face 3 = Whiff (sprite col 3), face 4-6 = Chop (sprite col 0) */
+.fj-chop-die .bga-dice_die-face[data-face="1"]::after,
+.fj-chop-die .bga-dice_die-face[data-face="2"]::after {
+    background-position: calc(100% / 3) center;
+}
+.fj-chop-die .bga-dice_die-face[data-face="3"]::after {
+    background-position: 100% center;
+}
+.fj-chop-die .bga-dice_die-face[data-face="4"]::after,
+.fj-chop-die .bga-dice_die-face[data-face="5"]::after,
+.fj-chop-die .bga-dice_die-face[data-face="6"]::after {
+    background-position: 0 center;
+}
+
+/* Apprentice die: face 1-3 = Whiff (sprite col 3), face 4-6 = ApprenticeChop (sprite col 2) */
+.fj-apprentice-die .bga-dice_die-face[data-face="1"]::after,
+.fj-apprentice-die .bga-dice_die-face[data-face="2"]::after,
+.fj-apprentice-die .bga-dice_die-face[data-face="3"]::after {
+    background-position: 100% center;
+}
+.fj-apprentice-die .bga-dice_die-face[data-face="4"]::after,
+.fj-apprentice-die .bga-dice_die-face[data-face="5"]::after,
+.fj-apprentice-die .bga-dice_die-face[data-face="6"]::after {
+    background-position: calc(100% / 3 * 2) center;
 }
 
 .apprentice_row {

@@ -41,10 +41,14 @@ export class Game {
       animationsActive: () => this.bga.gameui.bgaAnimationsActive(),
     });
 
-    // Dice manager
-    this.diceManager = new BgaDice.Manager({
+    // Dice managers
+    this.chopDiceManager = new BgaDice.Manager({
       animationManager: this.animationManager,
-      type: "flapjacks-die",
+      type: "fj-chop-die",
+    });
+    this.apprenticeDiceManager = new BgaDice.Manager({
+      animationManager: this.animationManager,
+      type: "fj-apprentice-die",
     });
   }
 
@@ -667,7 +671,7 @@ export class Game {
     if (diceResults.length > 0) {
       var diceData = diceResults.map((face, i) => ({ id: i + 1, face: face }));
       this.chopDiceStock = new BgaDice.LineStock(
-        this.diceManager,
+        this.chopDiceManager,
         document.getElementById("chop_dice_stock"),
       );
       await this.chopDiceStock.addDice(diceData);
@@ -677,7 +681,7 @@ export class Game {
     if (args.apprentice_die !== null && args.apprentice_die !== undefined) {
       var apprenticeData = [{ id: 100, face: args.apprentice_die }];
       this.apprenticeDiceStock = new BgaDice.LineStock(
-        this.diceManager,
+        this.apprenticeDiceManager,
         document.getElementById("apprentice_dice_stock"),
       );
       await this.apprenticeDiceStock.addDice(apprenticeData);
