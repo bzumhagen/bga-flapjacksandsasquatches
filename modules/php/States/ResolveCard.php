@@ -19,6 +19,7 @@ class ResolveCard extends GameState
     function onEnteringState()
     {
         $next = $this->game->resolvePendingCard();
+        $this->game->notifyPendingCardSettled();
         // Paul Bunyan and Switch Tags change scores outside a normal chop.
         return $this->game->checkForWinner() ?? $next;
     }

@@ -21,9 +21,11 @@ use Bga\GameFramework\UserException;
 use Bga\GameFramework\VisibleSystemException;
 use Bga\Games\flapjacksandsasquatches\States\CheckReaction;
 use Bga\Games\flapjacksandsasquatches\States\CheckTreeComplete;
+use Bga\Games\flapjacksandsasquatches\States\ChooseCardToTake;
 use Bga\Games\flapjacksandsasquatches\States\ChooseTakeTree;
 use Bga\Games\flapjacksandsasquatches\States\ChoppingRoll;
 use Bga\Games\flapjacksandsasquatches\States\NextPlayer;
+use Bga\Games\flapjacksandsasquatches\States\PlayerTurn;
 use Bga\Games\flapjacksandsasquatches\States\PreChoppingRoll;
 use Bga\Games\flapjacksandsasquatches\States\ReactionWindow;
 use Bga\Games\flapjacksandsasquatches\States\ResolveReaction;
@@ -58,6 +60,7 @@ class Game extends \Bga\GameFramework\Table
     private const G_REACTION_PLAYED = "reaction_played";
     private const G_SWITCH_MY_TREE = "switch_tags_my_tree";
     private const G_SWITCH_TARGET_TREE = "switch_tags_target_tree";
+    private const G_CHOSEN_CARD = "chosen_card_id";
 
     public array $jack_cards;
     public array $tree_cards;
@@ -192,6 +195,17 @@ class Game extends \Bga\GameFramework\Table
         $result["discardCount"] = $this->cards->countCardInLocation("discard");
 
         $result["topDiscard"] = $this->cards->getCardOnTop("discard");
+        $result["handCounts"] = $this->getHandCounts();
+
+        // A card played but not yet resolved (shown in the pending slot)
+        $limbo = array_values($this->cards->getCardsInLocation("limbo"));
+        $result["pendingCard"] = $limbo
+            ? [
+                "id" => $limbo[0]["id"],
+                "type_arg" => $limbo[0]["type_arg"],
+                "player_id" => (int) $this->getActivePlayerId(),
+            ]
+            : null;
 
         $result["equipment"] = $this->getObjectListFromDB(
             "SELECT pe.player_id, pe.card_id, pe.equipment_type, c.card_type_arg
@@ -362,7 +376,47 @@ class Game extends \Bga\GameFramework\Table
                 "discard",
             ),
             "topDiscard" => $this->cards->getCardOnTop("discard"),
+            "handCounts" => $this->getHandCounts(),
         ];
+    }
+
+    /** Number of cards in each player's hand, for the player panels. */
+    public function getHandCounts(): array
+    {
+        $counts = [];
+        foreach (array_keys($this->loadPlayersBasicInfos()) as $pid) {
+            $counts[(int) $pid] = 0;
+        }
+        foreach (
+            $this->getObjectListFromDB(
+                "SELECT card_location_arg pid, COUNT(*) n FROM card
+                 WHERE card_location = 'hand' GROUP BY card_location_arg",
+            )
+            as $row
+        ) {
+            $counts[(int) $row["pid"]] = (int) $row["n"];
+        }
+        return $counts;
+    }
+
+    /**
+     * Tell clients a resolved card has reached the discard pile, so the
+     * pending slot (U5) empties. Cards placed in play are moved by their own
+     * notification instead.
+     */
+    public function notifyPendingCardSettled(): void
+    {
+        $card_id = $this->getPendingCardId();
+        if (!$card_id) {
+            return;
+        }
+        $card = $this->cards->getCard($card_id);
+        if ($card && $card["location"] === "discard") {
+            $this->bga->notify->all("pendingCardSettled", "", [
+                "card_id" => $card_id,
+                "card_type_arg" => (int) $card["type_arg"],
+            ]);
+        }
     }
 
     /** Silent notification that resyncs the deck and discard displays. */
@@ -651,9 +705,14 @@ class Game extends \Bga\GameFramework\Table
             );
         }
 
+        // Cards placed on yourself get their log line from the placement
+        // ("equips X", "gains X", "X is applied to ..."), not a second one.
+        $self_placed =
+            ($card_def["targeted"] ?? false) === "self" &&
+            in_array($card_def["type"], ["equipment", "help", "plus_minus"]);
         $this->bga->notify->all(
             "cardPlayed",
-            clienttranslate('${player_name} plays ${card_name}'),
+            $self_placed ? "" : clienttranslate('${player_name} plays ${card_name}'),
             [
                 "player_id" => $player_id,
                 "card_name" => $card_def["name"],
@@ -811,6 +870,36 @@ class Game extends \Bga\GameFramework\Table
         return $valid_targets;
     }
 
+    /** Take back the card being targeted (U2): it returns to the hand. */
+    public function cancelPendingCard(int $player_id): string
+    {
+        $card_id = $this->getPendingCardId();
+        $card_def = $this->getCardDefinitionForCardId($card_id);
+
+        $this->cards->moveCard($card_id, "hand", $player_id);
+        if ($card_def["type"] === "sasquatch") {
+            // counted in playCard; the card was not played after all
+            $this->bga->playerStats->inc("sasquatch_cards_played", -1, $player_id);
+        }
+        $this->bga->globals->delete(
+            self::G_PENDING_CARD,
+            self::G_PENDING_TARGET,
+        );
+
+        $this->bga->notify->all(
+            "cardReturned",
+            clienttranslate('${player_name} takes back ${card_name}'),
+            [
+                "player_id" => $player_id,
+                "card_name" => $card_def["name"],
+                "i18n" => ["card_name"],
+                "card_id" => $card_id,
+                "card_type_arg" => $card_def["id"],
+            ],
+        );
+        return PlayerTurn::class;
+    }
+
     public function selectTarget(int $player_id, int $target_id): string
     {
         $players = $this->loadPlayersBasicInfos();
@@ -950,10 +1039,44 @@ class Game extends \Bga\GameFramework\Table
     {
         $this->bga->globals->set(self::G_REACTION_PLAYED, false);
 
-        if (count($this->getReactors()) > 0) {
+        $card_def = $this->getPendingCardDef();
+        if (empty($card_def["blockable_by"])) {
+            return $this->getPostReactionState();
+        }
+        // Real time: every opponent gets the window (see ReactionWindow), so
+        // nobody learns who holds a reaction card. Turn-based: only holders,
+        // otherwise every blockable card would wait for all opponents.
+        if (
+            $this->bga->tableOptions->isRealTime() ||
+            count($this->getReactors()) > 0
+        ) {
             return ReactionWindow::class;
         }
         return $this->getPostReactionState();
+    }
+
+    /** Players to activate in the reaction window. */
+    public function getReactionWindowPlayers(): array
+    {
+        return $this->bga->tableOptions->isRealTime()
+            ? $this->getOpponentIds((int) $this->getActivePlayerId())
+            : $this->getReactors();
+    }
+
+    /** Ids of the cards in a player's hand that can block the pending card. */
+    public function getReactionCardIds(int $player_id): array
+    {
+        $blockable_by = $this->getPendingCardDef()["blockable_by"] ?? [];
+        $ids = [];
+        foreach ($this->cards->getCardsInLocation("hand", $player_id) as $card) {
+            if (
+                $card["type"] === "jack" &&
+                in_array((int) $card["type_arg"], $blockable_by)
+            ) {
+                $ids[] = (int) $card["id"];
+            }
+        }
+        return $ids;
     }
 
     public function argReactionWindow(): array
@@ -966,17 +1089,36 @@ class Game extends \Bga\GameFramework\Table
             ? $this->getPlayerNameById($target_player_id)
             : "";
 
+        // Private: which of each opponent's cards can block this one.
+        $private = [];
+        foreach (
+            $this->getOpponentIds((int) $this->getActivePlayerId())
+            as $pid
+        ) {
+            $private[$pid] = [
+                "reactionCardIds" => $this->getReactionCardIds($pid),
+            ];
+        }
+
         return [
             "card_name" => $card_def["name"],
             "i18n" => ["card_name"],
             "card_id" => $pending_card_id,
             "card_type" => $card_def["type"],
+            "card_type_arg" => $card_def["id"],
             "actplayer_name" => $this->getPlayerNameById(
                 (int) $this->getActivePlayerId(),
             ),
             "target_name" => $target_name,
-            "target_desc" => $target_name ? " on $target_name" : "",
+            // Nested message so " on X" is translated as a whole
+            "target_desc" => $target_name
+                ? [
+                    "log" => clienttranslate(' on ${target_name}'),
+                    "args" => ["target_name" => $target_name],
+                ]
+                : "",
             "target_id" => $target_player_id,
+            "_private" => $private,
         ];
     }
 
@@ -1037,9 +1179,11 @@ class Game extends \Bga\GameFramework\Table
 
     public function passReaction(int $player_id): void
     {
+        // No log line: with every opponent prompted, one "passes" line per
+        // player would flood the log for each Sasquatch / Tree Hugger card.
         $this->bga->notify->all(
             "reactionPassed",
-            clienttranslate('${player_name} passes'),
+            "",
             ["player_id" => $player_id],
         );
 
@@ -1397,16 +1541,18 @@ class Game extends \Bga\GameFramework\Table
                 break;
 
             case self::CARD_STEAL_EQUIPMENT:
-                $this->resolveStealEquipment($card_id, $target_id, $player_id);
-                break;
+                return $this->resolveStealEquipment(
+                    $card_id,
+                    $target_id,
+                    $player_id,
+                );
 
             case self::CARD_STEAL_AXE:
                 $this->resolveStealAxe($card_id, $target_id, $player_id);
                 break;
 
             case self::CARD_LURE_HELP:
-                $this->resolveLureHelp($card_id, $target_id, $player_id);
-                break;
+                return $this->resolveLureHelp($card_id, $target_id, $player_id);
 
             case self::CARD_SWITCH_TAGS:
                 return $this->resolveSwitchTags(
@@ -1575,18 +1721,87 @@ class Game extends \Bga\GameFramework\Table
      * Steal Equipment: take one equipment card from target.
      * TODO: let the player choose when the target has several.
      */
-    function resolveStealEquipment($card_id, $target_id, $player_id)
+    function resolveStealEquipment($card_id, $target_id, $player_id): ?string
     {
-        $this->toDiscardPile($card_id);
-
-        $equipment = $this->getObjectFromDB(
-            "SELECT equipment_id, card_id, equipment_type FROM player_equipment
-             WHERE player_id = $target_id LIMIT 1",
+        $equipment = $this->takeChosenCard(
+            $this->getObjectListFromDB(
+                "SELECT equipment_id, card_id, equipment_type FROM player_equipment
+                 WHERE player_id = $target_id",
+            ),
         );
+        if ($equipment === false) {
+            return ChooseCardToTake::class;
+        }
 
+        $this->toDiscardPile($card_id);
         if ($equipment) {
             $this->transferEquipment($equipment, $target_id, $player_id);
         }
+        return null;
+    }
+
+    /**
+     * U9: pick the card to take from the target's candidates. Returns the
+     * chosen row, the only row when there is one, null when there is none,
+     * or false when the player still has to choose.
+     */
+    private function takeChosenCard(array $candidates): array|false|null
+    {
+        if (count($candidates) <= 1) {
+            return $candidates[0] ?? null;
+        }
+        $chosen = (int) $this->bga->globals->get(self::G_CHOSEN_CARD, 0);
+        $this->bga->globals->delete(self::G_CHOSEN_CARD);
+        foreach ($candidates as $row) {
+            if ((int) $row["card_id"] === $chosen) {
+                return $row;
+            }
+        }
+        return false;
+    }
+
+    /** Cards the active player may take with Steal Equipment / Lure Help. */
+    public function getCardsToTake(): array
+    {
+        $target_id = $this->getPendingTargetId();
+        $table = $this->getPendingCardDef()["id"] == self::CARD_LURE_HELP
+            ? "player_help"
+            : "player_equipment";
+        $rows = $this->getObjectListFromDB(
+            "SELECT t.card_id, c.card_type_arg FROM $table t
+             JOIN card c ON t.card_id = c.card_id
+             WHERE t.player_id = $target_id",
+        );
+        return array_map(
+            fn($row) => [
+                "card_id" => (int) $row["card_id"],
+                "card_type_arg" => (int) $row["card_type_arg"],
+                "name" => $this->jack_cards[(int) $row["card_type_arg"]]["name"],
+            ],
+            $rows,
+        );
+    }
+
+    public function argChooseCardToTake(): array
+    {
+        $target_id = $this->getPendingTargetId();
+        $cards = $this->getCardsToTake();
+        return [
+            "card_name" => $this->getPendingCardDef()["name"],
+            "target_id" => $target_id,
+            "target_name" => $this->getPlayerNameById($target_id),
+            "cards" => $cards,
+            "i18n" => ["card_name"],
+        ];
+    }
+
+    public function chooseCardToTake(int $card_id): string
+    {
+        if (!in_array($card_id, array_column($this->getCardsToTake(), "card_id"))) {
+            throw new UserException(clienttranslate("You cannot take that card"));
+        }
+        $this->bga->globals->set(self::G_CHOSEN_CARD, $card_id);
+        return ResolveCard::class;
     }
 
     /**
@@ -1663,16 +1878,21 @@ class Game extends \Bga\GameFramework\Table
      * Lure Help: steal Apprentice or Long Saw and Partner from target.
      * TODO: let the player choose when the target has several.
      */
-    function resolveLureHelp($card_id, $target_id, $player_id)
+    function resolveLureHelp($card_id, $target_id, $player_id): ?string
     {
-        $this->toDiscardPile($card_id);
-
-        $help = $this->getObjectFromDB(
-            "SELECT help_id, card_id, help_type FROM player_help
-             WHERE player_id = $target_id LIMIT 1",
+        $help = $this->takeChosenCard(
+            $this->getObjectListFromDB(
+                "SELECT help_id, card_id, help_type FROM player_help
+                 WHERE player_id = $target_id",
+            ),
         );
+        if ($help === false) {
+            return ChooseCardToTake::class;
+        }
+
+        $this->toDiscardPile($card_id);
         if (!$help) {
-            return;
+            return null;
         }
 
         $help_card_def = $this->getCardDefinitionForCardId($help["card_id"]);
@@ -1721,6 +1941,7 @@ class Game extends \Bga\GameFramework\Table
                 "replaced_card_id" => $replaced_card_id,
             ],
         );
+        return null;
     }
 
     /**
@@ -1950,9 +2171,42 @@ class Game extends \Bga\GameFramework\Table
     public function argChooseTakeTree(): array
     {
         $target_id = $this->getPendingTargetId();
+        $player_id = (int) $this->getActivePlayerId();
         return [
             "target_id" => $target_id,
             "target_name" => $this->getPlayerNameById($target_id),
+            "their_tree" => $this->describeActiveTree(
+                $target_id,
+                clienttranslate('${tree_name} (${chops}/${required} chops)'),
+            ),
+            "my_tree" => $this->describeActiveTree(
+                $player_id,
+                clienttranslate(
+                    ' (your ${tree_name} at ${chops}/${required} chops is discarded)',
+                ),
+            ),
+        ];
+    }
+
+    /** A player's active tree as a nested, translatable message ("" if none). */
+    private function describeActiveTree(int $player_id, string $log): array|string
+    {
+        $tree = $this->getObjectFromDB(
+            "SELECT at.chop_count, at.chops_required, c.card_type_arg
+             FROM active_tree at JOIN card c ON at.card_id = c.card_id
+             WHERE at.player_id = $player_id",
+        );
+        if (!$tree) {
+            return "";
+        }
+        return [
+            "log" => $log,
+            "args" => [
+                "tree_name" => $this->tree_cards[(int) $tree["card_type_arg"]]["name"],
+                "i18n" => ["tree_name"],
+                "chops" => (int) $tree["chop_count"],
+                "required" => (int) $tree["chops_required"],
+            ],
         ];
     }
 
@@ -2066,11 +2320,17 @@ class Game extends \Bga\GameFramework\Table
                 "loses_turn" => $loses_turn,
             ],
         );
+    }
 
-        $this->gamestate->setPlayerNonMultiactive(
-            $player_id,
-            PreChoppingRoll::class,
-        );
+    /** Sasquatch Sighting: every opponent rolls in turn order, starting left. */
+    public function rollAllSaves(): void
+    {
+        $active = (int) $this->getActivePlayerId();
+        $pid = (int) $this->getPlayerAfter($active);
+        while ($pid !== $active) {
+            $this->rollSave($pid);
+            $pid = (int) $this->getPlayerAfter($pid);
+        }
     }
 
     //////////////////////////////////////////////////////////////////////////////
@@ -2315,12 +2575,14 @@ class Game extends \Bga\GameFramework\Table
             "choppingRoll",
             $total_dice > 0
                 ? clienttranslate(
-                    '${player_name} rolls ${total_dice} dice: ${chops} chop(s), ${breaks} break(s), ${misses} miss(es)',
+                    '${player_name} rolls ${dice_faces} (Chops: ${chops}, Breaks: ${breaks}, Misses: ${misses})',
                 )
                 : "",
             [
                 "player_id" => $player_id,
                 "dice_results" => $dice_results,
+                // Plain-text fallback; the client draws the dice (bgaFormatText)
+                "dice_faces" => implode(" ", $dice_results),
                 "chops" => $chops,
                 "breaks" => $breaks,
                 "misses" => $misses,

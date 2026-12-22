@@ -30,10 +30,10 @@ class ReactionWindow extends GameState
 
     function onEnteringState()
     {
-        // TODO (Batch C, decision 2): activate every opponent, with an
-        // automatic pass for those without a reaction card.
+        // Decision 2: in real time every opponent is prompted (those without
+        // a matching card auto-pass on the client after a few seconds).
         $this->game->gamestate->setPlayersMultiactive(
-            $this->game->getReactors(),
+            $this->game->getReactionWindowPlayers(),
             ResolveReaction::class,
             true,
         );

@@ -39,6 +39,13 @@ class SelectTarget extends GameState
         return $this->game->selectTarget($activePlayerId, $target_id);
     }
 
+    /** U2: take the card back into your hand. */
+    #[PossibleAction]
+    public function actCancelCard(int $activePlayerId)
+    {
+        return $this->game->cancelPendingCard($activePlayerId);
+    }
+
     /** Level 1: target a random valid player. */
     function zombie(int $playerId, array $args)
     {

@@ -20,10 +20,10 @@ class ChooseTakeTree extends GameState
             type: StateType::ACTIVE_PLAYER,
             name: "chooseTakeTree",
             description: clienttranslate(
-                '${actplayer} may take ${target_name}\'s tree',
+                '${actplayer} may take ${target_name}\'s ${their_tree}',
             ),
             descriptionMyTurn: clienttranslate(
-                '${you} may take ${target_name}\'s tree',
+                '${you} may take ${target_name}\'s ${their_tree}${my_tree}',
             ),
         );
     }

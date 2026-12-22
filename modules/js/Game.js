@@ -74,14 +74,8 @@ export class Game {
       setupFrontDiv: (card, div) => {
         var cardDef = this.gamedatas.jackCards[card.card_type_arg];
         if (!cardDef) return;
-        var pos = cardDef.sprite_position || 0;
-        var col = pos % 9;
-        var row = Math.floor(pos / 9);
-        div.style.backgroundImage =
-          "url(" + g_gamethemeurl + "img/red_cards.jpg)";
-        div.style.backgroundPosition =
-          (col * 100) / 8 + "% " + (row * 100) / 4 + "%";
-        div.style.backgroundSize = "900% auto";
+        div.style.cssText += this.jackSpriteStyle(cardDef);
+        this.setCardTooltip(div, "jack_" + card.id, this.getJackTooltip(cardDef));
       },
       setupBackDiv: (card, div) => {
         div.style.backgroundImage =
@@ -105,13 +99,8 @@ export class Game {
       setupFrontDiv: (card, div) => {
         var treeDef = this.gamedatas.treeCards[card.card_type_arg];
         if (!treeDef) return;
-        var pos = treeDef.sprite_position || 0;
-        var col = pos % 4;
-        var row = Math.floor(pos / 4);
-        div.style.backgroundImage =
-          "url(" + g_gamethemeurl + "img/tree_cards.jpg)";
-        div.style.backgroundPosition = (col * 100) / 3 + "% " + row * 100 + "%";
-        div.style.backgroundSize = "400% auto";
+        div.style.cssText += this.treeSpriteStyle(treeDef);
+        this.setCardTooltip(div, "tree_" + card.id, this.getTreeTooltip(treeDef));
       },
       setupBackDiv: (card, div) => {
         div.style.backgroundImage =
@@ -197,8 +186,14 @@ export class Game {
       );
     };
 
-    for (var player_id in gamedatas.players) {
+    // U3: areas in turn order, starting with the current player
+    var order = (gamedatas.playerorder || Object.keys(gamedatas.players)).map(
+      String,
+    );
+    for (var k = 0; k < order.length; k++) {
+      var player_id = order[k];
       var player = gamedatas.players[player_id];
+      if (!player) continue;
       var dir = directions.shift();
       if (player_id == currentPlayerId) {
         myAreaHtml = buildPlayerAreaHtml(
@@ -215,10 +210,20 @@ export class Game {
     var html =
       '<div id="flapjacksandsasquatches_game_area">' +
       '<div id="center_area" class="whiteblock">' +
+      '<div id="decks_group">' +
       '<div id="tree_deck" class="deck"></div>' +
       '<div id="jack_deck" class="deck"></div>' +
       '<div id="discard_pile" class="deck"></div>' +
       "</div>" +
+      '<div id="pending_wrap">' +
+      '<div class="card_area_label">' +
+      _("Being played") +
+      "</div>" +
+      '<div id="pending_slot"></div>' +
+      "</div>" +
+      '<div id="roll_slot"></div>' +
+      "</div>" +
+      '<div id="table_columns">' +
       '<div id="my_area">' +
       myAreaHtml +
       '<div id="myhand_wrap" class="whiteblock">' +
@@ -230,6 +235,7 @@ export class Game {
       "</div>" +
       '<div id="opponent_areas">' +
       opponentAreasHtml +
+      "</div>" +
       "</div>" +
       "</div>";
 
@@ -264,6 +270,28 @@ export class Game {
       this["scoreCounter_" + player_id] = new Counter();
       this["scoreCounter_" + player_id].create("player_score_" + player_id);
       this["scoreCounter_" + player_id].setValue(player.score);
+
+      // U6: hand size, active tree progress and skip status on the panel
+      this.bga.playerPanels.getElement(Number(player_id)).insertAdjacentHTML(
+        "beforeend",
+        '<div class="fj_panel">' +
+          '<span class="fj_panel_item" id="fj_hand_' + player_id + '">' +
+          '<span class="fj_icon_card"></span>' +
+          '<span id="fj_hand_count_' + player_id + '">0</span></span>' +
+          '<span class="fj_panel_item" id="fj_tree_' + player_id + '">' +
+          '<span class="fj_icon_tree">&#127794;</span>' +
+          '<span id="fj_tree_progress_' + player_id + '">-</span></span>' +
+          '<span class="fj_panel_skip" id="fj_skip_' + player_id + '">' +
+          _("Skips next turn") +
+          "</span></div>",
+      );
+      this.bga.gameui.addTooltip("fj_hand_" + player_id, _("Cards in hand"), "");
+      this.bga.gameui.addTooltip(
+        "fj_tree_" + player_id,
+        _("Active tree: chops so far / chops needed"),
+        "",
+      );
+      this.setHandCount(player_id, (gamedatas.handCounts || {})[player_id] || 0);
 
       // Show skip turn indicator if applicable
       if (player.skipNextTurn == 1) {
@@ -314,6 +342,7 @@ export class Game {
       this.jackCardManager,
       $("myhand"),
       {
+        cardOverlap: 6, // percent of a card width; the default 25 hides names
         sort: (a, b) => {
           var typeWeights = {
             equipment: 100,
@@ -349,6 +378,22 @@ export class Game {
       $("discard_pile"),
       { cardNumber: gamedatas.discardCount || 0 },
     );
+
+    // U5: a played card waits here until it resolves or is blocked
+    this.pendingStock = new BgaCards.LineStock(
+      this.jackCardManager,
+      $("pending_slot"),
+    );
+    if (gamedatas.pendingCard) {
+      this.pendingStock.addCard({
+        id: gamedatas.pendingCard.id,
+        card_type_arg: gamedatas.pendingCard.type_arg,
+      });
+    }
+
+    this.bga.gameui.addTooltip("tree_deck", _("Tree deck"), "");
+    this.bga.gameui.addTooltip("jack_deck", _("Draw pile"), "");
+    this.bga.gameui.addTooltip("discard_pile", _("Discard pile"), "");
 
     // Show top discard card if available
     if (gamedatas.topDiscard) {
@@ -446,6 +491,7 @@ export class Game {
     if (tree.chops_current > 0) {
       this.updateChopProgress(player_id, tree.chops_current);
     }
+    this.updatePanelTree(player_id);
   }
 
   /**
@@ -463,10 +509,122 @@ export class Game {
     for (var i = currentCount + 1; i <= chops; i++) {
       additions.push(stock.addCard({ id: player_id + "_chop_" + i }));
     }
+    this.updatePanelTree(player_id);
     await Promise.all(additions);
   }
 
+  ///////////////////////////////////////////////////
+  //// Card sprites and tooltips (U1)
+
+  jackSpriteStyle(cardDef) {
+    var pos = cardDef.sprite_position || 0;
+    return (
+      "background-image:url(" + g_gamethemeurl + "img/red_cards.jpg);" +
+      "background-position:" + ((pos % 9) * 100) / 8 + "% " +
+      (Math.floor(pos / 9) * 100) / 4 + "%;" +
+      "background-size:900% auto;"
+    );
+  }
+
+  treeSpriteStyle(treeDef) {
+    var pos = treeDef.sprite_position || 0;
+    return (
+      "background-image:url(" + g_gamethemeurl + "img/tree_cards.jpg);" +
+      "background-position:" + ((pos % 4) * 100) / 3 + "% " +
+      Math.floor(pos / 4) * 100 + "%;" +
+      "background-size:400% auto;"
+    );
+  }
+
+  setCardTooltip(div, key, html) {
+    if (!div.id) div.id = "fj_front_" + key;
+    this.bga.gameui.addTooltipHtml(div.id, html, 400);
+  }
+
+  getJackTooltip(cardDef) {
+    var types = {
+      equipment: _("Equipment"),
+      plus_minus: _("Plus/Minus"),
+      help: _("Help"),
+      action: _("Action"),
+      sasquatch: _("Sasquatch"),
+      reaction: _("Reaction"),
+    };
+    return (
+      '<div class="fj_tooltip">' +
+      '<div class="fj_tooltip_card" style="' + this.jackSpriteStyle(cardDef) + '"></div>' +
+      '<div class="fj_tooltip_text"><b>' + _(cardDef.name) + "</b>" +
+      '<div class="fj_tooltip_type">' + (types[cardDef.type] || "") + "</div>" +
+      (cardDef.tooltip ? "<p>" + _(cardDef.tooltip) + "</p>" : "") +
+      "</div></div>"
+    );
+  }
+
+  getTreeTooltip(treeDef) {
+    return (
+      '<div class="fj_tooltip">' +
+      '<div class="fj_tooltip_card" style="' + this.treeSpriteStyle(treeDef) + '"></div>' +
+      '<div class="fj_tooltip_text"><b>' + _(treeDef.name) + "</b>" +
+      "<p>" + _("Chops needed:") + " " + treeDef.chops_required + "<br>" +
+      _("Points:") + " " + treeDef.points + "</p>" +
+      "</div></div>"
+    );
+  }
+
+  ///////////////////////////////////////////////////
+  //// Player panels (U6) and the active player (U3)
+
+  setHandCount(player_id, count) {
+    var el = $("fj_hand_count_" + player_id);
+    if (el) el.textContent = Math.max(0, count);
+  }
+
+  addHandCount(player_id, delta) {
+    var el = $("fj_hand_count_" + player_id);
+    if (el) this.setHandCount(player_id, (parseInt(el.textContent) || 0) + delta);
+  }
+
+  updatePanelTree(player_id) {
+    var el = $("fj_tree_progress_" + player_id);
+    if (!el || !this.treeStocks[player_id]) return;
+    var tree = this.treeStocks[player_id].getCards()[0];
+    var def = tree && this.gamedatas.treeCards[tree.card_type_arg];
+    el.textContent = def
+      ? this.chopTokenStocks[player_id].getCards().length + "/" + def.chops_required
+      : "-";
+  }
+
+  highlightActivePlayer(player_id) {
+    document
+      .querySelectorAll(".player_area.active_turn")
+      .forEach((el) => el.classList.remove("active_turn"));
+    var area = $("player_" + player_id + "_area");
+    if (area) area.classList.add("active_turn");
+  }
+
+  /** The stock a card is currently shown in (pending slot or my hand). */
+  sourceStockFor(card_id) {
+    if (this.pendingStock && this.pendingStock.getCards().some((c) => c.id == card_id)) {
+      return this.pendingStock;
+    }
+    if (this.playerHand && this.playerHand.getCards().some((c) => c.id == card_id)) {
+      return this.playerHand;
+    }
+    return undefined;
+  }
+
+  /** Move the card in the pending slot (if it is this one) to the discard pile. */
+  async discardPendingCard(card_id, card_type_arg) {
+    if (!this.pendingStock.getCards().some((c) => c.id == card_id)) return;
+    await this.discardPile.addCard(
+      { id: card_id, card_type_arg: card_type_arg },
+      { fromStock: this.pendingStock },
+    );
+  }
+
   setSkipTurnIndicator(player_id, active) {
+    var panelSkip = $("fj_skip_" + player_id);
+    if (panelSkip) panelSkip.classList.toggle("active", !!active);
     var indicator = $("skip_indicator_" + player_id);
 
     if (!indicator) return;
@@ -484,6 +642,10 @@ export class Game {
   onEnteringState(stateName, args) {
     console.log("Entering state: " + stateName);
 
+    if (args && args.active_player) {
+      this.highlightActivePlayer(args.active_player);
+    }
+
     switch (stateName) {
       case "playerTurn":
         this.onEnteringPlayerTurn(args.args);
@@ -500,10 +662,27 @@ export class Game {
       case "selectTreesToSwitch":
         this.onEnteringSelectTreesToSwitch(args.args);
         break;
+
+      case "chooseCardToTake":
+        this.onEnteringChooseCardToTake(args.args);
+        break;
     }
   }
 
+  /** U9: highlight the target's cards that can be taken. */
+  onEnteringChooseCardToTake(args) {
+    if (!this.bga.players.isCurrentPlayerActive()) return;
+    var stock = this.inPlayStocks[args.target_id];
+    (args.cards || []).forEach((c) => {
+      var el = stock && stock.getCardElement({ id: String(c.card_id) });
+      if (el) el.classList.add("fj_choosable");
+    });
+  }
+
   onEnteringPlayerTurn(args) {
+    // Safety net: nothing is pending at the start of a turn
+    if (this.pendingStock) this.pendingStock.removeAll();
+
     if (!this.bga.players.isCurrentPlayerActive()) return;
 
     // Private args: { playableCardIds, canDiscard }
@@ -632,8 +811,16 @@ export class Game {
 
     if (!this.bga.actions.checkPossibleActions("actPlayReaction")) return;
 
-    if (this.playerHand) {
+    // Decision 2: only cards that can block this one are selectable
+    var priv = args._private || {};
+    this.reactionCardIds = (priv.reactionCardIds || []).map(String);
+    if (this.playerHand && this.reactionCardIds.length > 0) {
       this.playerHand.setSelectionMode("single");
+      this.playerHand.setSelectableCards(
+        this.playerHand
+          .getCards()
+          .filter((c) => this.reactionCardIds.indexOf(String(c.id)) !== -1),
+      );
     }
   }
 
@@ -687,10 +874,10 @@ export class Game {
 
     html += "</div>";
 
-    // Insert inside center area (to the right of the decks)
-    var centerArea = $("center_area");
-    if (!centerArea) return;
-    centerArea.insertAdjacentHTML("beforeend", html);
+    // Its own slot, so the decks and the pending card don't move
+    var rollSlot = $("roll_slot");
+    if (!rollSlot) return;
+    rollSlot.insertAdjacentHTML("beforeend", html);
 
     var diceResults = args.dice_results || [];
     if (diceResults.length > 0) {
@@ -736,9 +923,16 @@ export class Game {
         break;
 
       case "playerTurn":
+      case "reactionWindow":
         if (this.playerHand) {
           this.playerHand.setSelectionMode("none");
         }
+        break;
+
+      case "chooseCardToTake":
+        document
+          .querySelectorAll(".fj_choosable")
+          .forEach((el) => el.classList.remove("fj_choosable"));
         break;
     }
   }
@@ -773,6 +967,38 @@ export class Game {
         case "playerTurn":
           break;
 
+        case "selectTarget":
+          // U2: one button per target, plus a way back
+          (args.valid_targets || []).forEach((pid) => {
+            this.bga.statusBar.addActionButton(
+              this.bga.players.getFormattedPlayerName(pid),
+              () =>
+                this.bga.actions.performAction("actSelectTarget", {
+                  target_id: pid,
+                }),
+              { id: "button_target_" + pid, color: "secondary" },
+            );
+          });
+          this.bga.statusBar.addActionButton(
+            _("Cancel"),
+            () => this.bga.actions.performAction("actCancelCard"),
+            { id: "button_cancel_card", color: "alert" },
+          );
+          break;
+
+        case "chooseCardToTake":
+          (args.cards || []).forEach((c) => {
+            this.bga.statusBar.addActionButton(
+              _(c.name),
+              () =>
+                this.bga.actions.performAction("actChooseCardToTake", {
+                  card_id: c.card_id,
+                }),
+              { id: "button_take_" + c.card_id },
+            );
+          });
+          break;
+
         case "selectTreesToSwitch":
           this.bga.statusBar.addActionButton(
             _("Confirm Switch"),
@@ -785,12 +1011,19 @@ export class Game {
           break;
 
         case "reactionWindow":
+          // Decision 2: with nothing to react with, Pass clicks itself after a
+          // short countdown, so others can't tell who holds a reaction card.
+          var canReact = ((args._private || {}).reactionCardIds || []).length > 0;
           this.bga.statusBar.addActionButton(
             _("Pass"),
             () => {
               this.onPassReaction();
             },
-            { id: "button_pass_reaction" },
+            {
+              id: "button_pass_reaction",
+              color: canReact ? "secondary" : "primary",
+              autoclick: !canReact,
+            },
           );
           break;
 
@@ -808,16 +1041,6 @@ export class Game {
               this.onDeclineTree();
             },
             { id: "button_decline_tree", color: "red" },
-          );
-          break;
-
-        case "sasquatchSighting":
-          this.bga.statusBar.addActionButton(
-            _("Roll to avoid Sasquatch"),
-            () => {
-              this.onRollSave();
-            },
-            { id: "button_roll_save" },
           );
           break;
 
@@ -880,7 +1103,8 @@ export class Game {
       }
     } else if (
       items.length > 0 &&
-      this.bga.actions.checkAction("actPlayReaction", true)
+      this.bga.actions.checkAction("actPlayReaction", true) &&
+      (this.reactionCardIds || []).indexOf(String(items[0].id)) !== -1
     ) {
       var card_id = items[0].id;
 
@@ -969,15 +1193,7 @@ export class Game {
     this.bga.actions.performAction("actChooseTakeTree", { take_tree: false });
   }
 
-  onRollSave() {
-    console.log("onRollSave");
 
-    if (!this.bga.actions.checkAction("actRollSave")) {
-      return;
-    }
-
-    this.bga.actions.performAction("actRollSave");
-  }
 
   onChopRoll() {
     console.log("onChopRoll");
@@ -1001,28 +1217,43 @@ export class Game {
     });
   }
 
+  /**
+   * U5: every played card waits face up in the pending slot until it is
+   * placed, resolved (pendingCardSettled) or blocked (cardBlocked).
+   */
   async notif_cardPlayed(args) {
     console.log("notif_cardPlayed", args);
+    this.addHandCount(args.player_id, -1);
+    var card = { id: args.card_id, card_type_arg: args.card_type_arg };
+    var fromStock = this.sourceStockFor(args.card_id);
+    await this.pendingStock.addCard(
+      card,
+      fromStock
+        ? { fromStock: fromStock }
+        : { fromElement: $("player_" + args.player_id + "_area") },
+    );
+  }
 
-    // Equipment, help, and plus_minus cards are moved from hand by their
-    // placement handler (equipmentPlaced, helpPlaced, modifierApplied)
-    // using fromStock for a smooth animation. Action and sasquatch cards
-    // don't place anywhere, so animate them from hand to discard pile.
-    var placementTypes = ["equipment", "help", "plus_minus"];
-    if (
-      placementTypes.indexOf(args.card_type) === -1 &&
-      args.player_id == this.bga.players.getCurrentPlayerId() &&
-      this.playerHand
-    ) {
-      var card = { id: args.card_id, card_type_arg: args.card_type_arg };
-      await this.discardPile.addCard(card, {
-        fromStock: this.playerHand,
-      });
+  async notif_pendingCardSettled(args) {
+    await this.discardPendingCard(args.card_id, args.card_type_arg);
+  }
+
+  /** U2: the card goes back to the hand it came from. */
+  async notif_cardReturned(args) {
+    this.addHandCount(args.player_id, 1);
+    if (args.player_id == this.bga.players.getCurrentPlayerId()) {
+      await this.playerHand.addCard(
+        { id: args.card_id, card_type_arg: args.card_type_arg },
+        { fromStock: this.pendingStock },
+      );
+    } else {
+      await this.pendingStock.removeCard({ id: args.card_id });
     }
   }
 
   async notif_cardDiscarded(args) {
     console.log("notif_cardDiscarded", args);
+    this.addHandCount(args.player_id, -1);
 
     if (
       args.player_id == this.bga.players.getCurrentPlayerId() &&
@@ -1047,11 +1278,15 @@ export class Game {
 
 
   notif_cardDrawnPublic(args) {
-    // Log line only; the drawer gets the card through cardDrawn.
+    // The drawer gets the card itself through cardDrawn
+    this.addHandCount(args.player_id, 1);
   }
 
   /** Server's deck sizes and top discard card (sent at a few sync points). */
   async notif_deckCounts(args) {
+    for (var pid in args.handCounts || {}) {
+      this.setHandCount(pid, args.handCounts[pid]);
+    }
     this.jackDeck.setCardNumber(args.jackDeckCount);
     this.treeDeck.setCardNumber(args.treeDeckCount);
     var top = args.topDiscard
@@ -1078,14 +1313,13 @@ export class Game {
 
   async notif_reactionPlayed(args) {
     console.log("notif_reactionPlayed", args);
+    this.addHandCount(args.player_id, -1);
 
     var card = { id: args.card_id, card_type_arg: args.card_type_arg };
-    var inHand =
-      this.playerHand &&
-      this.playerHand.getCards().some((c) => c.id == args.card_id);
+    var fromStock = this.sourceStockFor(args.card_id);
     await this.discardPile.addCard(
       card,
-      inHand ? { fromStock: this.playerHand } : undefined,
+      fromStock ? { fromStock: fromStock } : undefined,
     );
   }
 
@@ -1131,6 +1365,7 @@ export class Game {
     } else {
       await this.cutPileStocks[args.player_id].addCard(card);
     }
+    this.updatePanelTree(args.player_id);
 
     if (this["scoreCounter_" + args.player_id]) {
       this["scoreCounter_" + args.player_id].toValue(args.new_score);
@@ -1148,12 +1383,10 @@ export class Game {
   async notif_equipmentPlaced(args) {
     console.log("notif_equipmentPlaced", args);
     var card = { id: args.card_id, card_type_arg: args.card_type_arg };
-    var inHand =
-      this.playerHand &&
-      this.playerHand.getCards().some((c) => c.id == args.card_id);
+    var fromStock = this.sourceStockFor(args.card_id);
     await this.inPlayStocks[args.player_id].addCard(
       card,
-      inHand ? { fromStock: this.playerHand } : undefined,
+      fromStock ? { fromStock: fromStock } : undefined,
     );
   }
 
@@ -1167,24 +1400,20 @@ export class Game {
   async notif_modifierApplied(args) {
     console.log("notif_modifierApplied", args);
     var card = { id: args.card_id, card_type_arg: args.card_type_arg };
-    var inHand =
-      this.playerHand &&
-      this.playerHand.getCards().some((c) => c.id == args.card_id);
+    var fromStock = this.sourceStockFor(args.card_id);
     await this.inPlayStocks[args.player_id].addCard(
       card,
-      inHand ? { fromStock: this.playerHand } : undefined,
+      fromStock ? { fromStock: fromStock } : undefined,
     );
   }
 
   async notif_modifierPrevented(args) {
     console.log("notif_modifierPrevented", args);
     var card = { id: args.card_id, card_type_arg: args.card_type_arg };
-    var inHand =
-      this.playerHand &&
-      this.playerHand.getCards().some((c) => c.id == args.card_id);
+    var fromStock = this.sourceStockFor(args.card_id);
     await this.discardPile.addCard(
       card,
-      inHand ? { fromStock: this.playerHand } : undefined,
+      fromStock ? { fromStock: fromStock } : undefined,
     );
   }
 
@@ -1196,12 +1425,10 @@ export class Game {
       });
     }
     var card = { id: args.card_id, card_type_arg: args.card_type_arg };
-    var inHand =
-      this.playerHand &&
-      this.playerHand.getCards().some((c) => c.id == args.card_id);
+    var fromStock = this.sourceStockFor(args.card_id);
     await this.inPlayStocks[args.player_id].addCard(
       card,
-      inHand ? { fromStock: this.playerHand } : undefined,
+      fromStock ? { fromStock: fromStock } : undefined,
     );
   }
 
@@ -1246,6 +1473,7 @@ export class Game {
     for (var i = 0; i < players.length; i++) {
       this.treeStocks[players[i]].removeAll();
       this.chopTokenStocks[players[i]].removeAll();
+      this.updatePanelTree(players[i]);
     }
   }
 
@@ -1301,6 +1529,7 @@ export class Game {
     // Clear target's tree and tokens
     this.chopTokenStocks[args.player_id].removeAll();
     this.treeStocks[args.player_id].removeAll();
+    this.updatePanelTree(args.player_id);
 
     if (args.tree) {
       var tree = {
@@ -1356,11 +1585,56 @@ export class Game {
     this.setSkipTurnIndicator(args.player_id, false);
   }
 
-  notif_cardBlocked(args) {
+  async notif_cardBlocked(args) {
     console.log("notif_cardBlocked", args);
+    await this.discardPendingCard(args.card_id, args.card_type_arg);
   }
 
-  notif_pendingCardDiscarded(args) {
+  async notif_pendingCardDiscarded(args) {
     console.log("notif_pendingCardDiscarded", args);
+    await this.discardPendingCard(args.card_id, args.card_type_arg);
+  }
+
+  ///////////////////////////////////////////////////
+  //// Log formatting (U11)
+
+  /**
+   * Called by the framework before a log or title is formatted. Colors the
+   * extra player-name args (only player_name/player_name2 are colored by
+   * default) and draws the dice in roll messages.
+   */
+  bgaFormatText(log, args) {
+    try {
+      if (log && args) {
+        ["target_name", "active_name", "original_owner_name", "actplayer_name"]
+          .forEach((key) => {
+            if (typeof args[key] !== "string" || args[key].indexOf("<") !== -1) return;
+            var player = Object.values(this.gamedatas.players).find(
+              (p) => p.name === args[key],
+            );
+            if (player) {
+              args[key] =
+                '<span class="playername" style="color:#' + player.color + '">' +
+                player.name + "</span>";
+            }
+          });
+        // Only args used by the message survive in the reloaded log, so work
+        // from the "4 1 6" text rather than dice_results.
+        if (/^[1-6]( [1-6])*$/.test(String(args.dice_faces || ""))) {
+          args.dice_faces = String(args.dice_faces)
+            .split(" ")
+            .map((f) => '<span class="fj_log_die fj_log_chop_' + f + '"></span>')
+            .join("");
+        }
+        if (log.indexOf("${die_result}") !== -1 &&
+            /^[1-6]$/.test(String(args.die_result))) {
+          args.die_result =
+            '<span class="fj_log_die fj_log_apprentice_' + args.die_result + '"></span>';
+        }
+      }
+    } catch (e) {
+      console.error(e);
+    }
+    return { log: log, args: args };
   }
 }
