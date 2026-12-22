@@ -218,7 +218,10 @@ export class Game {
       '<div id="fj_table_columns">' +
       '<div id="fj_my_area">' +
       myAreaHtml +
-      '<div id="fj_myhand_wrap" class="whiteblock">' +
+      // Spectators have no hand: keep the stock (code expects it) but hide it
+      '<div id="fj_myhand_wrap" class="whiteblock"' +
+      (this.bga.gameui.isSpectator ? ' style="display:none"' : "") +
+      ">" +
       "<h3>" +
       _("My hand") +
       "</h3>" +

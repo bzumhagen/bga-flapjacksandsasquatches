@@ -2819,10 +2819,16 @@ class Game extends \Bga\GameFramework\Table
         if ($best < $this->game_constants["winning_score"]) {
             return null;
         }
-        $this->DbQuery(
-            "UPDATE player SET player_score_aux =
-               (SELECT COUNT(*) FROM cut_tree WHERE cut_tree.player_id = player.player_id)",
+        $trees_cut = $this->getCollectionFromDB(
+            "SELECT player_id, COUNT(*) n FROM cut_tree GROUP BY player_id",
+            true,
         );
+        foreach (array_keys($this->loadPlayersBasicInfos()) as $player_id) {
+            $this->bga->playerScoreAux->set(
+                (int) $player_id,
+                (int) ($trees_cut[$player_id] ?? 0),
+            );
+        }
         return self::ST_END_GAME;
     }
 

@@ -92,6 +92,10 @@ $gameinfos = array(
 // If you want to disable this, set this to true
 'disable_player_order_swap_on_rematch' => false,
 
+// Turn PHP warnings (undefined index, etc.) into exceptions, so bugs surface
+// instead of the code silently carrying on (recommended by the Studio build check).
+'exception_on_warning' => true,
+
 // Game interface width range (pixels)
 // Note: game interface = space on the left side, without the column on the right
 'game_interface_width' => array(
