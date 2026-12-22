@@ -41,7 +41,7 @@ export class Game {
       animationsActive: () => this.bga.gameui.bgaAnimationsActive(),
     });
 
-    // Dice managers
+    // Dice managers: the type is the CSS class that picks the face sprites
     this.chopDiceManager = new BgaDice.Manager({
       animationManager: this.animationManager,
       type: "fj-chop-die",
@@ -448,16 +448,22 @@ export class Game {
     }
   }
 
-  updateChopProgress(player_id, chops) {
+  /**
+   * Add chop tokens up to the given count. Resolves once the tokens are in
+   * place, so a following tree completion can't clear the stock while a
+   * token is still animating in (which would leave it orphaned).
+   */
+  async updateChopProgress(player_id, chops) {
     var stock = this.chopTokenStocks[player_id];
     if (!stock) return;
 
     var currentCount = stock.getCards().length;
 
-    // Add tokens up to the new count
+    var additions = [];
     for (var i = currentCount + 1; i <= chops; i++) {
-      stock.addCard({ id: player_id + "_chop_" + i });
+      additions.push(stock.addCard({ id: player_id + "_chop_" + i }));
     }
+    await Promise.all(additions);
   }
 
   setSkipTurnIndicator(player_id, active) {
@@ -493,10 +499,6 @@ export class Game {
 
       case "selectTreesToSwitch":
         this.onEnteringSelectTreesToSwitch(args.args);
-        break;
-
-      case "choppingRollResult":
-        this.onEnteringChoppingRollResult(args.args);
         break;
     }
   }
@@ -618,21 +620,27 @@ export class Game {
     }
   }
 
-  async onEnteringChoppingRollResult(args) {
-    if (!this.bga.players.isCurrentPlayerActive()) return;
-
-    // Remove any previous roll area
+  /**
+   * Show a chopping roll to every player. The area stays until the next roll
+   * replaces it, so players can still read the last result.
+   */
+  async showChoppingRoll(args) {
     var existing = $("chop_roll_area");
     if (existing) existing.remove();
+    this.chopDiceStock = null;
+    this.apprenticeDiceStock = null;
 
     var html = '<div id="chop_roll_area" class="chop_roll_results">';
-    html += "<h3>" + _("Chopping Roll") + "</h3>";
+    var roller = this.gamedatas.players[args.player_id];
+    var rollerName = roller
+      ? '<span style="color:#' + roller.color + '">' + roller.name + "</span>"
+      : "";
+    html +=
+      "<h3>" +
+      _("${player_name}'s chopping roll").replace("${player_name}", rollerName) +
+      "</h3>";
     html += '<div id="chop_dice_stock" class="dice_row"></div>';
-
-    if (args.apprentice_die !== null && args.apprentice_die !== undefined) {
-      html += '<div id="apprentice_dice_stock" class="apprentice_row"></div>';
-    }
-
+    html += '<div id="apprentice_dice_stock" class="apprentice_row"></div>';
     html +=
       '<div class="roll_summary">' +
       (args.chops || 0) +
@@ -649,7 +657,7 @@ export class Game {
       "</div>";
 
     if (args.axe_broke) {
-      html += '<div class="roll_warning">' + _("Your axe breaks!") + "</div>";
+      html += '<div class="roll_warning">' + _("The axe breaks!") + "</div>";
     }
     if (args.long_saw_failed) {
       html +=
@@ -662,11 +670,9 @@ export class Game {
 
     // Insert inside center area (to the right of the decks)
     var centerArea = $("center_area");
-    if (centerArea) {
-      centerArea.insertAdjacentHTML("beforeend", html);
-    }
+    if (!centerArea) return;
+    centerArea.insertAdjacentHTML("beforeend", html);
 
-    // Create dice stocks, add dice, then roll
     var diceResults = args.dice_results || [];
     if (diceResults.length > 0) {
       var diceData = diceResults.map((face, i) => ({ id: i + 1, face: face }));
@@ -677,22 +683,25 @@ export class Game {
       await this.chopDiceStock.addDice(diceData);
       await this.chopDiceStock.rollDice(diceData);
     }
+  }
 
-    if (args.apprentice_die !== null && args.apprentice_die !== undefined) {
-      var apprenticeData = [{ id: 100, face: args.apprentice_die }];
-      this.apprenticeDiceStock = new BgaDice.LineStock(
-        this.apprenticeDiceManager,
-        document.getElementById("apprentice_dice_stock"),
-      );
-      await this.apprenticeDiceStock.addDice(apprenticeData);
-      await this.apprenticeDiceStock.rollDice(apprenticeData);
+  async showApprenticeRoll(args) {
+    var row = $("apprentice_dice_stock");
+    if (!row) return;
 
-      var apprenticeText = args.apprentice_chop ? _("Chop!") : _("No chop");
-      var label = document.createElement("span");
-      label.className = "apprentice_label";
-      label.textContent = _("Apprentice") + ": " + apprenticeText;
-      document.getElementById("apprentice_dice_stock").appendChild(label);
-    }
+    var apprenticeData = [{ id: 100, face: args.die_result }];
+    this.apprenticeDiceStock = new BgaDice.LineStock(
+      this.apprenticeDiceManager,
+      row,
+    );
+    await this.apprenticeDiceStock.addDice(apprenticeData);
+    await this.apprenticeDiceStock.rollDice(apprenticeData);
+
+    var label = document.createElement("span");
+    label.className = "apprentice_label";
+    label.textContent =
+      _("Apprentice") + ": " + (args.is_chop ? _("Chop!") : _("No chop"));
+    row.appendChild(label);
   }
 
   onLeavingState(stateName) {
@@ -711,14 +720,6 @@ export class Game {
         if (this.playerHand) {
           this.playerHand.setSelectionMode("none");
         }
-        break;
-
-      case "choppingRollResult":
-        this.clearChopResultTimer();
-        var rollArea = $("chop_roll_area");
-        if (rollArea) rollArea.remove();
-        this.chopDiceStock = null;
-        this.apprenticeDiceStock = null;
         break;
     }
   }
@@ -819,18 +820,6 @@ export class Game {
             },
             { id: "button_chop_roll" },
           );
-          break;
-
-        case "choppingRollResult":
-          this.bga.statusBar.addActionButton(
-            _("Continue"),
-            () => {
-              this.clearChopResultTimer();
-              this.onConfirmChopResult();
-            },
-            { id: "button_confirm_chop" },
-          );
-          this.startChopResultTimer(5);
           break;
       }
     }
@@ -977,54 +966,6 @@ export class Game {
     this.bga.actions.performAction("actChopRoll");
   }
 
-  startChopResultTimer(seconds) {
-    this.clearChopResultTimer();
-    this._chopResultCountdown = seconds;
-    this._updateChopResultButton();
-    this._chopResultTimer = setInterval(() => {
-      this._chopResultCountdown--;
-      if (this._chopResultCountdown <= 0) {
-        this.clearChopResultTimer();
-        this.onConfirmChopResult();
-      } else {
-        this._updateChopResultButton();
-      }
-    }, 1000);
-  }
-
-  clearChopResultTimer() {
-    if (this._chopResultTimer) {
-      clearInterval(this._chopResultTimer);
-      this._chopResultTimer = null;
-    }
-  }
-
-  _updateChopResultButton() {
-    var btn = $("button_confirm_chop");
-    if (btn) {
-      btn.textContent = _("Continue") + " (" + this._chopResultCountdown + ")";
-    }
-  }
-
-  onConfirmChopResult(evt) {
-    console.log("onConfirmChopResult");
-    if (evt) {
-      evt.preventDefault();
-      evt.stopPropagation();
-    }
-
-    if (!this.bga.actions.checkAction("actConfirmChopResult")) {
-      return;
-    }
-
-    var rollArea = $("chop_roll_area");
-    if (rollArea) rollArea.remove();
-    this.chopDiceStock = null;
-    this.apprenticeDiceStock = null;
-
-    this.bga.actions.performAction("actConfirmChopResult");
-  }
-
   ///////////////////////////////////////////////////
   //// Reaction to cometD notifications
 
@@ -1080,24 +1021,7 @@ export class Game {
     }
   }
 
-  async notif_cardReturned(args) {
-    console.log("notif_cardReturned", args);
 
-    if (
-      args.player_id == this.bga.players.getCurrentPlayerId() &&
-      this.playerHand
-    ) {
-      await this.playerHand.addCard({
-        id: args.card_id,
-        card_type_arg: args.card_type_arg,
-      });
-    }
-
-    this.bga.dialogs.showMessage(
-      args.card_name + _(" has no valid targets and was returned to hand."),
-      "info",
-    );
-  }
 
   notif_targetSelected(args) {
     console.log("notif_targetSelected", args);
@@ -1353,19 +1277,21 @@ export class Game {
     }
   }
 
-  notif_choppingRoll(args) {
+  async notif_choppingRoll(args) {
     console.log("notif_choppingRoll", args);
-    this.updateChopProgress(args.player_id, args.new_chop_count);
+    await this.showChoppingRoll(args);
+    await this.updateChopProgress(args.player_id, args.new_chop_count);
   }
 
   notif_choppingSkipped(args) {
     console.log("notif_choppingSkipped", args);
   }
 
-  notif_apprenticeRoll(args) {
+  async notif_apprenticeRoll(args) {
     console.log("notif_apprenticeRoll", args);
+    await this.showApprenticeRoll(args);
     if (args.is_chop) {
-      this.updateChopProgress(args.player_id, args.new_chop_count);
+      await this.updateChopProgress(args.player_id, args.new_chop_count);
     }
   }
 
@@ -1383,5 +1309,9 @@ export class Game {
 
   notif_cardBlocked(args) {
     console.log("notif_cardBlocked", args);
+  }
+
+  notif_pendingCardDiscarded(args) {
+    console.log("notif_pendingCardDiscarded", args);
   }
 }

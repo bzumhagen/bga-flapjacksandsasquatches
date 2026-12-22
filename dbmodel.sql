@@ -32,9 +32,6 @@ CREATE TABLE IF NOT EXISTS `card` (
 
 -- Player table extensions for game-specific data
 ALTER TABLE `player` ADD `player_skip_next_turn` TINYINT(1) UNSIGNED NOT NULL DEFAULT '0';
-ALTER TABLE `player` ADD `player_has_drawn_rampage` TINYINT(1) UNSIGNED NOT NULL DEFAULT '0';
-ALTER TABLE `player` ADD `player_give_hand_to_player_id` INT(11) NULL DEFAULT NULL;
-ALTER TABLE `player` ADD `player_axe_throw_bonus` INT(11) UNSIGNED NOT NULL DEFAULT '0';
 ALTER TABLE `player` ADD `player_current_tree_id` INT(11) NULL DEFAULT NULL;
 
 
