@@ -72,6 +72,17 @@ class Game extends \Bga\GameFramework\Table
         require "material.inc.php";
 
         $this->cards = $this->deckFactory->createDeck("card");
+        // When a deck runs out, reshuffle its own discard pile into it.
+        // Tree cards have their own discard so they never mix into the Jack deck.
+        $this->cards->autoreshuffle = true;
+        $this->cards->autoreshuffle_custom = [
+            "deck" => "discard",
+            "treedeck" => "treediscard",
+        ];
+        $this->cards->autoreshuffle_trigger = [
+            "obj" => $this,
+            "method" => "onDeckReshuffled",
+        ];
     }
 
     /*
@@ -180,14 +191,7 @@ class Game extends \Bga\GameFramework\Table
         );
         $result["discardCount"] = $this->cards->countCardInLocation("discard");
 
-        // Top discard card for display
-        $top = null;
-        foreach ($this->cards->getCardsInLocation("discard") as $dc) {
-            if ($top === null || $dc["location_arg"] > $top["location_arg"]) {
-                $top = $dc;
-            }
-        }
-        $result["topDiscard"] = $top;
+        $result["topDiscard"] = $this->cards->getCardOnTop("discard");
 
         $result["equipment"] = $this->getObjectListFromDB(
             "SELECT pe.player_id, pe.card_id, pe.equipment_type, c.card_type_arg
@@ -334,6 +338,55 @@ class Game extends \Bga\GameFramework\Table
         return $definition;
     }
 
+    /** Put a Jack card on top of the discard pile. */
+    public function toDiscardPile($card_id): void
+    {
+        $this->cards->insertCardOnExtremePosition($card_id, "discard", true);
+    }
+
+    /** Discard a tree card (trees have their own discard pile). */
+    public function toTreeDiscard($card_id): void
+    {
+        $this->cards->moveCard($card_id, "treediscard");
+    }
+
+    /** Deck sizes and the top discard card, for the client's deck displays. */
+    public function getDeckCounts(): array
+    {
+        return [
+            "jackDeckCount" => (int) $this->cards->countCardInLocation("deck"),
+            "treeDeckCount" => (int) $this->cards->countCardInLocation(
+                "treedeck",
+            ),
+            "discardCount" => (int) $this->cards->countCardInLocation(
+                "discard",
+            ),
+            "topDiscard" => $this->cards->getCardOnTop("discard"),
+        ];
+    }
+
+    /** Silent notification that resyncs the deck and discard displays. */
+    public function notifyDeckCounts(): void
+    {
+        $this->bga->notify->all("deckCounts", "", $this->getDeckCounts());
+    }
+
+    /** Deck autoreshuffle callback (see constructor). */
+    public function onDeckReshuffled($location): void
+    {
+        $this->bga->notify->all(
+            "deckReshuffled",
+            $location === "treedeck"
+                ? clienttranslate(
+                    "The Tree deck is empty: discarded trees are shuffled into a new Tree deck",
+                )
+                : clienttranslate(
+                    "The deck is empty: the discard pile is shuffled into a new deck",
+                ),
+            $this->getDeckCounts(),
+        );
+    }
+
     public function getPendingCardId(): int
     {
         return (int) $this->bga->globals->get(self::G_PENDING_CARD, 0);
@@ -354,7 +407,7 @@ class Game extends \Bga\GameFramework\Table
     {
         $card_id = $this->getPendingCardId();
         $card_def = $this->getCardDefinitionForCardId($card_id);
-        $this->cards->moveCard($card_id, "discard");
+        $this->toDiscardPile($card_id);
 
         $this->bga->notify->all(
             "pendingCardDiscarded",
@@ -428,6 +481,7 @@ class Game extends \Bga\GameFramework\Table
             $this->drawTreeCard($player_id);
         }
         $this->drawJackCard($player_id);
+        $this->notifyDeckCounts();
     }
 
     private function drawTreeCard(int $player_id): void
@@ -494,10 +548,16 @@ class Game extends \Bga\GameFramework\Table
     public function argPlayerTurn(): array
     {
         $player_id = (int) $this->getActivePlayerId();
-        $hand = $this->cards->getCardsInLocation("hand", $player_id);
+        $playable = $this->getPlayableCardIds($player_id);
 
+        // Private: which cards are playable reveals what is in the hand.
         return [
-            "canPlay" => count($hand) > 0,
+            "_private" => [
+                $player_id => [
+                    "playableCardIds" => $playable,
+                    "canDiscard" => count($playable) === 0,
+                ],
+            ],
         ];
     }
 
@@ -506,6 +566,14 @@ class Game extends \Bga\GameFramework\Table
      */
     private function assertCardPlayable(int $player_id, array $card_def): void
     {
+        if ($card_def["type"] === "reaction") {
+            throw new UserException(
+                clienttranslate(
+                    "Reaction cards can only be played in response to another player's card",
+                ),
+            );
+        }
+
         $targeted = $card_def["targeted"] ?? false;
         if ($targeted !== "others" && $targeted !== "any") {
             return;
@@ -542,9 +610,6 @@ class Game extends \Bga\GameFramework\Table
                 continue;
             }
             $card_def = $this->getCardDefinitionForCard($card);
-            if ($card_def["type"] === "reaction") {
-                continue; // no effect when played on your own turn
-            }
             try {
                 $this->assertCardPlayable($player_id, $card_def);
                 $ids[] = (int) $card["id"];
@@ -616,7 +681,16 @@ class Game extends \Bga\GameFramework\Table
     {
         $card = $this->getHandCard($player_id, $card_id);
 
-        $this->cards->moveCard($card_id, "discard");
+        // Printed rules: you may only discard if you cannot play any card.
+        if (count($this->getPlayableCardIds($player_id)) > 0) {
+            throw new UserException(
+                clienttranslate(
+                    "You can only discard when none of your cards can be played",
+                ),
+            );
+        }
+
+        $this->toDiscardPile($card_id);
 
         $this->bga->notify->all(
             "cardDiscarded",
@@ -693,6 +767,34 @@ class Game extends \Bga\GameFramework\Table
                 if (!empty($axe_def["unbreakable"])) {
                     continue;
                 }
+            }
+
+            // Steal Axe / Steal Equipment / Lure Help: target must have something to take
+            if (
+                $card_def["id"] == self::CARD_STEAL_AXE &&
+                !$this->getObjectFromDB(
+                    "SELECT equipment_id FROM player_equipment
+                     WHERE player_id = $pid AND equipment_type = 'axe' LIMIT 1",
+                )
+            ) {
+                continue;
+            }
+            if (
+                $card_def["id"] == self::CARD_STEAL_EQUIPMENT &&
+                !$this->getObjectFromDB(
+                    "SELECT equipment_id FROM player_equipment
+                     WHERE player_id = $pid LIMIT 1",
+                )
+            ) {
+                continue;
+            }
+            if (
+                $card_def["id"] == self::CARD_LURE_HELP &&
+                !$this->getObjectFromDB(
+                    "SELECT help_id FROM player_help WHERE player_id = $pid LIMIT 1",
+                )
+            ) {
+                continue;
             }
 
             // Switch Tags: target must have at least one cut tree
@@ -889,7 +991,14 @@ class Game extends \Bga\GameFramework\Table
             );
         }
 
-        $this->cards->moveCard($card_id, "discard");
+        $pending_def = $this->getPendingCardDef();
+        if (!in_array($card_def["id"], $pending_def["blockable_by"] ?? [])) {
+            throw new UserException(
+                clienttranslate("This reaction cannot block that card"),
+            );
+        }
+
+        $this->toDiscardPile($card_id);
         $this->bga->globals->set(self::G_REACTION_PLAYED, true);
         $this->bga->playerStats->inc("reaction_cards_played", 1, $player_id);
 
@@ -902,31 +1011,28 @@ class Game extends \Bga\GameFramework\Table
                 "i18n" => ["card_name"],
                 "card_id" => $card_id,
                 "card_type" => $card_def["type"],
+                "card_type_arg" => $card_def["id"],
             ],
         );
 
-        // Reaction cards are immediately replaced
+        // Reaction cards are immediately replaced. Same pattern as a normal
+        // draw: the private notification carries the card but no log line,
+        // so a reloaded log can't show the draw before the reaction.
         $new_card = $this->cards->pickCard("deck", $player_id);
         if ($new_card) {
-            $new_card_def = $this->getCardDefinitionForCard($new_card);
-            $this->bga->notify->player(
-                $player_id,
-                "cardDrawn",
-                clienttranslate(
-                    'You draw ${card_name} to replace your reaction card',
-                ),
-                [
-                    "card" => $new_card,
-                    "card_name" => $new_card_def["name"],
-                    "i18n" => ["card_name"],
-                ],
+            $this->bga->notify->player($player_id, "cardDrawn", "", [
+                "player_id" => $player_id,
+                "card" => $new_card,
+            ]);
+            $this->bga->notify->all(
+                "cardDrawnPublic",
+                clienttranslate('${player_name} draws a replacement card'),
+                ["player_id" => $player_id],
             );
         }
 
-        $this->gamestate->setPlayerNonMultiactive(
-            $player_id,
-            ResolveReaction::class,
-        );
+        // One block is enough: close the window for everyone else.
+        $this->gamestate->setAllPlayersNonMultiactive(ResolveReaction::class);
     }
 
     public function passReaction(int $player_id): void
@@ -959,7 +1065,7 @@ class Game extends \Bga\GameFramework\Table
         $active_player_id = (int) $this->getActivePlayerId();
         $pending_card_id = $this->getPendingCardId();
         $card_def = $this->getCardDefinitionForCardId($pending_card_id);
-        $this->cards->moveCard($pending_card_id, "discard");
+        $this->toDiscardPile($pending_card_id);
 
         $this->bga->notify->all(
             "cardBlocked",
@@ -1031,7 +1137,7 @@ class Game extends \Bga\GameFramework\Table
 
             default:
                 // Cards without an effect here (e.g. a reaction played on your own turn)
-                $this->cards->moveCard($pending_card_id, "discard");
+                $this->toDiscardPile($pending_card_id);
                 break;
         }
 
@@ -1056,7 +1162,7 @@ class Game extends \Bga\GameFramework\Table
                 "DELETE FROM player_equipment WHERE equipment_id = " .
                     $existing["equipment_id"],
             );
-            $this->cards->moveCard($existing["card_id"], "discard");
+            $this->toDiscardPile($existing["card_id"]);
             $old_card_def = $this->getCardDefinitionForCardId(
                 $existing["card_id"],
             );
@@ -1111,7 +1217,7 @@ class Game extends \Bga\GameFramework\Table
                     "DELETE FROM player_modifiers WHERE modifier_id = " .
                         $mod["modifier_id"],
                 );
-                $this->cards->moveCard($mod["card_id"], "discard");
+                $this->toDiscardPile($mod["card_id"]);
                 $this->bga->notify->all(
                     "modifierRemoved",
                     clienttranslate(
@@ -1147,7 +1253,7 @@ class Game extends \Bga\GameFramework\Table
             );
 
             if ($has_prevention) {
-                $this->cards->moveCard($card_id, "discard");
+                $this->toDiscardPile($card_id);
                 $preventing_def = $this->jack_cards[$prevents_card_def_id];
 
                 $this->bga->notify->all(
@@ -1159,12 +1265,43 @@ class Game extends \Bga\GameFramework\Table
                         "player_id" => $target_id,
                         "card_name" => $card_def["name"],
                         "card_id" => $card_id,
+                        "card_type_arg" => $card_def["id"],
                         "preventing_card" => $preventing_def["name"],
                         "i18n" => ["card_name", "preventing_card"],
                     ],
                 );
                 return;
             }
+        }
+
+        // Printed rules: only one of any card in play per player, so a
+        // second copy replaces the first instead of stacking.
+        $same = $this->getObjectFromDB(
+            "SELECT pm.modifier_id, pm.card_id FROM player_modifiers pm
+             JOIN card c ON pm.card_id = c.card_id
+             WHERE pm.player_id = $target_id
+             AND c.card_type_arg = {$card_def["id"]} AND c.card_type = 'jack'
+             LIMIT 1",
+        );
+        if ($same) {
+            $this->DbQuery(
+                "DELETE FROM player_modifiers WHERE modifier_id = " .
+                    $same["modifier_id"],
+            );
+            $this->toDiscardPile($same["card_id"]);
+            $this->bga->notify->all(
+                "modifierRemoved",
+                clienttranslate(
+                    '${player_name}\'s old ${card_name} is replaced by the new one',
+                ),
+                [
+                    "player_id" => $target_id,
+                    "card_name" => $card_def["name"],
+                    "i18n" => ["card_name"],
+                    "card_id" => $same["card_id"],
+                    "card_type_arg" => $card_def["id"],
+                ],
+            );
         }
 
         $modifier_value = $card_def["modifier"];
@@ -1216,7 +1353,7 @@ class Game extends \Bga\GameFramework\Table
                 "DELETE FROM player_help WHERE help_id = " .
                     $existing["help_id"],
             );
-            $this->cards->moveCard($existing["card_id"], "discard");
+            $this->toDiscardPile($existing["card_id"]);
         }
 
         $this->DbQuery(
@@ -1283,7 +1420,7 @@ class Game extends \Bga\GameFramework\Table
                 break;
 
             default:
-                $this->cards->moveCard($card_id, "discard");
+                $this->toDiscardPile($card_id);
                 break;
         }
         return null;
@@ -1294,7 +1431,7 @@ class Game extends \Bga\GameFramework\Table
      */
     function resolvePaulBunyan($card_id)
     {
-        $this->cards->moveCard($card_id, "discard");
+        $this->toDiscardPile($card_id);
 
         $active_trees = $this->getObjectListFromDB(
             "SELECT tree_id, player_id, card_id, tree_type, chops_required, points_value
@@ -1328,6 +1465,11 @@ class Game extends \Bga\GameFramework\Table
                 $tree_player_id,
                 (int) $tree["points_value"],
             );
+            $this->DbQuery(
+                "UPDATE player SET player_current_tree_id = NULL WHERE player_id = $tree_player_id",
+            );
+            $this->bga->playerStats->inc("trees_chopped", 1, $tree_player_id);
+            $this->bga->tableStats->inc("total_trees_chopped", 1);
             $new_score = $this->getUniqueValueFromDB(
                 "SELECT player_score FROM player WHERE player_id = $tree_player_id",
             );
@@ -1355,7 +1497,7 @@ class Game extends \Bga\GameFramework\Table
      */
     function resolveAxeBreak($card_id, $target_id)
     {
-        $this->cards->moveCard($card_id, "discard");
+        $this->toDiscardPile($card_id);
 
         $axe = $this->getObjectFromDB(
             "SELECT pe.equipment_id, pe.card_id FROM player_equipment pe
@@ -1386,7 +1528,7 @@ class Game extends \Bga\GameFramework\Table
             "DELETE FROM player_equipment WHERE equipment_id = " .
                 $axe["equipment_id"],
         );
-        $this->cards->moveCard($axe["card_id"], "discard");
+        $this->toDiscardPile($axe["card_id"]);
 
         $this->bga->notify->all(
             "equipmentDiscarded",
@@ -1406,7 +1548,7 @@ class Game extends \Bga\GameFramework\Table
      */
     function resolveForestFire($card_id)
     {
-        $this->cards->moveCard($card_id, "discard");
+        $this->toDiscardPile($card_id);
 
         $active_trees = $this->getObjectListFromDB(
             "SELECT tree_id, player_id, card_id FROM active_tree",
@@ -1416,8 +1558,9 @@ class Game extends \Bga\GameFramework\Table
             $this->DbQuery(
                 "DELETE FROM active_tree WHERE tree_id = " . $tree["tree_id"],
             );
-            $this->cards->moveCard($tree["card_id"], "discard");
+            $this->toTreeDiscard($tree["card_id"]);
         }
+        $this->DbQuery("UPDATE player SET player_current_tree_id = NULL");
 
         $this->bga->notify->all(
             "forestFire",
@@ -1434,7 +1577,7 @@ class Game extends \Bga\GameFramework\Table
      */
     function resolveStealEquipment($card_id, $target_id, $player_id)
     {
-        $this->cards->moveCard($card_id, "discard");
+        $this->toDiscardPile($card_id);
 
         $equipment = $this->getObjectFromDB(
             "SELECT equipment_id, card_id, equipment_type FROM player_equipment
@@ -1451,7 +1594,7 @@ class Game extends \Bga\GameFramework\Table
      */
     function resolveStealAxe($card_id, $target_id, $player_id)
     {
-        $this->cards->moveCard($card_id, "discard");
+        $this->toDiscardPile($card_id);
 
         $axe = $this->getObjectFromDB(
             "SELECT equipment_id, card_id, equipment_type FROM player_equipment
@@ -1489,7 +1632,7 @@ class Game extends \Bga\GameFramework\Table
                 "DELETE FROM player_equipment WHERE equipment_id = " .
                     $existing["equipment_id"],
             );
-            $this->cards->moveCard($existing["card_id"], "discard");
+            $this->toDiscardPile($existing["card_id"]);
         }
 
         $this->DbQuery(
@@ -1522,7 +1665,7 @@ class Game extends \Bga\GameFramework\Table
      */
     function resolveLureHelp($card_id, $target_id, $player_id)
     {
-        $this->cards->moveCard($card_id, "discard");
+        $this->toDiscardPile($card_id);
 
         $help = $this->getObjectFromDB(
             "SELECT help_id, card_id, help_type FROM player_help
@@ -1553,7 +1696,7 @@ class Game extends \Bga\GameFramework\Table
                 "DELETE FROM player_help WHERE help_id = " .
                     $existing["help_id"],
             );
-            $this->cards->moveCard($existing["card_id"], "discard");
+            $this->toDiscardPile($existing["card_id"]);
         }
 
         $help_type = $help["help_type"];
@@ -1613,7 +1756,7 @@ class Game extends \Bga\GameFramework\Table
             return SelectTreesToSwitch::class;
         }
 
-        $this->cards->moveCard($card_id, "discard");
+        $this->toDiscardPile($card_id);
 
         $this->DbQuery(
             "UPDATE cut_tree SET player_id = $target_id
@@ -1660,7 +1803,7 @@ class Game extends \Bga\GameFramework\Table
      */
     function resolveTreeHugger($card_id, $target_id)
     {
-        $this->cards->moveCard($card_id, "discard");
+        $this->toDiscardPile($card_id);
 
         $this->DbQuery(
             "UPDATE player SET player_skip_next_turn = 1
@@ -1696,11 +1839,11 @@ class Game extends \Bga\GameFramework\Table
                 );
 
             case self::CARD_SASQUATCH_SIGHTING:
-                $this->cards->moveCard($card_id, "discard");
+                $this->toDiscardPile($card_id);
                 return SasquatchSighting::class;
 
             default:
-                $this->cards->moveCard($card_id, "discard");
+                $this->toDiscardPile($card_id);
                 return null;
         }
     }
@@ -1718,7 +1861,7 @@ class Game extends \Bga\GameFramework\Table
             $this->DbQuery(
                 "DELETE FROM player_help WHERE help_id = " . $help["help_id"],
             );
-            $this->cards->moveCard($help["card_id"], "discard");
+            $this->toDiscardPile($help["card_id"]);
 
             $help_card_def = $this->getCardDefinitionForCardId(
                 $help["card_id"],
@@ -1744,7 +1887,7 @@ class Game extends \Bga\GameFramework\Table
      */
     function resolveThatDarnSasquatch($card_id)
     {
-        $this->cards->moveCard($card_id, "discard");
+        $this->toDiscardPile($card_id);
 
         $all_equipment = $this->getObjectListFromDB(
             "SELECT equipment_id, player_id, card_id FROM player_equipment",
@@ -1755,7 +1898,7 @@ class Game extends \Bga\GameFramework\Table
                 "DELETE FROM player_equipment WHERE equipment_id = " .
                     $equip["equipment_id"],
             );
-            $this->cards->moveCard($equip["card_id"], "discard");
+            $this->toDiscardPile($equip["card_id"]);
 
             $equip_card_def = $this->getCardDefinitionForCardId(
                 $equip["card_id"],
@@ -1780,7 +1923,7 @@ class Game extends \Bga\GameFramework\Table
      */
     function resolveSasquatchMating($card_id, $target_id, $player_id): ?string
     {
-        $this->cards->moveCard($card_id, "discard");
+        $this->toDiscardPile($card_id);
 
         $this->DbQuery(
             "UPDATE player SET player_skip_next_turn = 1
@@ -1849,8 +1992,15 @@ class Game extends \Bga\GameFramework\Table
                         "DELETE FROM active_tree WHERE tree_id = " .
                             $my_tree["tree_id"],
                     );
-                    $this->cards->moveCard($my_tree["card_id"], "discard");
+                    $this->toTreeDiscard($my_tree["card_id"]);
                 }
+                $this->DbQuery(
+                    "UPDATE player SET player_current_tree_id = {$their_tree["tree_id"]}
+                     WHERE player_id = $player_id",
+                );
+                $this->DbQuery(
+                    "UPDATE player SET player_current_tree_id = NULL WHERE player_id = $target_id",
+                );
 
                 $this->bga->notify->all(
                     "treeTaken",
@@ -1933,6 +2083,8 @@ class Game extends \Bga\GameFramework\Table
     public function preChoppingRoll(): string
     {
         $player_id = (int) $this->getActivePlayerId();
+        // Every card play, discard and reaction path passes through here.
+        $this->notifyDeckCounts();
 
         $has_tree = $this->getObjectFromDB(
             "SELECT tree_id FROM active_tree WHERE player_id = $player_id",
@@ -2157,11 +2309,15 @@ class Game extends \Bga\GameFramework\Table
             }
         }
 
+        // With no dice (only an Apprentice, or penalties down to 0) there is
+        // nothing to report for the main roll; the client still needs the data.
         $this->bga->notify->all(
             "choppingRoll",
-            clienttranslate(
-                '${player_name} rolls ${total_dice} dice: ${chops} chop(s), ${breaks} break(s), ${misses} miss(es)',
-            ),
+            $total_dice > 0
+                ? clienttranslate(
+                    '${player_name} rolls ${total_dice} dice: ${chops} chop(s), ${breaks} break(s), ${misses} miss(es)',
+                )
+                : "",
             [
                 "player_id" => $player_id,
                 "dice_results" => $dice_results,
@@ -2200,7 +2356,7 @@ class Game extends \Bga\GameFramework\Table
                 "DELETE FROM player_equipment WHERE equipment_id = " .
                     $axe["equipment_id"],
             );
-            $this->cards->moveCard($axe["card_id"], "discard");
+            $this->toDiscardPile($axe["card_id"]);
             $this->bga->playerStats->inc("axes_broken", 1, $player_id);
             $this->bga->notify->all(
                 "equipmentDiscarded",
@@ -2231,7 +2387,8 @@ class Game extends \Bga\GameFramework\Table
      */
     private function passLongSaw(int $player_id, array $long_saw): void
     {
-        $next_player = (int) $this->getPlayerAfter($player_id);
+        // Play goes to the left, so the player "to your right" is the previous one.
+        $next_player = (int) $this->getPlayerBefore($player_id);
         $this->DbQuery(
             "DELETE FROM player_help WHERE help_id = " . $long_saw["help_id"],
         );
@@ -2262,7 +2419,7 @@ class Game extends \Bga\GameFramework\Table
                 ],
             );
         } else {
-            $this->cards->moveCard($long_saw["card_id"], "discard");
+            $this->toDiscardPile($long_saw["card_id"]);
             $this->bga->notify->all(
                 "helpDiscarded",
                 clienttranslate(
@@ -2293,7 +2450,7 @@ class Game extends \Bga\GameFramework\Table
                 "DELETE FROM player_modifiers WHERE modifier_id = " .
                     $mod["modifier_id"],
             );
-            $this->cards->moveCard($mod["card_id"], "discard");
+            $this->toDiscardPile($mod["card_id"]);
             $this->bga->notify->all(
                 "modifierRemoved",
                 clienttranslate(
@@ -2321,6 +2478,7 @@ class Game extends \Bga\GameFramework\Table
     public function checkTreeComplete(): string|int
     {
         $player_id = (int) $this->getActivePlayerId();
+        $this->notifyDeckCounts(); // after the roll's breaks and cleanup
 
         $tree = $this->getObjectFromDB(
             "SELECT * FROM active_tree WHERE player_id = $player_id",
@@ -2374,10 +2532,27 @@ class Game extends \Bga\GameFramework\Table
             ],
         );
 
-        if ($score >= $this->game_constants["winning_score"]) {
-            return self::ST_END_GAME;
+        return $this->checkForWinner() ?? NextPlayer::class;
+    }
+
+    /**
+     * End-of-game check after any scoring change (tree completed, Paul
+     * Bunyan, Switch Tags). Any player, not only the active one, can reach
+     * the winning score. Ties are broken by the number of trees cut.
+     */
+    public function checkForWinner(): ?int
+    {
+        $best = (int) $this->getUniqueValueFromDB(
+            "SELECT MAX(player_score) FROM player",
+        );
+        if ($best < $this->game_constants["winning_score"]) {
+            return null;
         }
-        return NextPlayer::class;
+        $this->DbQuery(
+            "UPDATE player SET player_score_aux =
+               (SELECT COUNT(*) FROM cut_tree WHERE cut_tree.player_id = player.player_id)",
+        );
+        return self::ST_END_GAME;
     }
 
     /**

@@ -506,8 +506,25 @@ export class Game {
   onEnteringPlayerTurn(args) {
     if (!this.bga.players.isCurrentPlayerActive()) return;
 
+    // Private args: { playableCardIds, canDiscard }
+    var priv = (args && args._private) || {};
+    this.playableCardIds = (priv.playableCardIds || []).map(String);
+    this.canDiscard = !!priv.canDiscard;
+
     if (this.playerHand) {
       this.playerHand.setSelectionMode("single");
+      if (!this.canDiscard) {
+        // Only the cards that can be played now are selectable
+        var playable = this.playerHand
+          .getCards()
+          .filter((c) => this.playableCardIds.indexOf(String(c.id)) !== -1);
+        this.playerHand.setSelectableCards(playable);
+      }
+    }
+    if (this.canDiscard) {
+      this.bga.statusBar.setTitle(
+        _("${you} cannot play any card: you must discard one"),
+      );
     }
   }
 
@@ -641,20 +658,22 @@ export class Game {
       "</h3>";
     html += '<div id="chop_dice_stock" class="dice_row"></div>';
     html += '<div id="apprentice_dice_stock" class="apprentice_row"></div>';
-    html +=
-      '<div class="roll_summary">' +
-      (args.chops || 0) +
-      " " +
-      _("Chop(s)") +
-      ", " +
-      (args.breaks || 0) +
-      " " +
-      _("Break(s)") +
-      ", " +
-      (args.misses || 0) +
-      " " +
-      _("Miss(es)") +
-      "</div>";
+    if (args.total_dice > 0) {
+      html +=
+        '<div class="roll_summary">' +
+        (args.chops || 0) +
+        " " +
+        _("Chop(s)") +
+        ", " +
+        (args.breaks || 0) +
+        " " +
+        _("Break(s)") +
+        ", " +
+        (args.misses || 0) +
+        " " +
+        _("Miss(es)") +
+        "</div>";
+    }
 
     if (args.axe_broke) {
       html += '<div class="roll_warning">' + _("The axe breaks!") + "</div>";
@@ -662,7 +681,7 @@ export class Game {
     if (args.long_saw_failed) {
       html +=
         '<div class="roll_warning">' +
-        _("Long Saw breaks! It passes to the next player.") +
+        _("Long Saw breaks! It passes to the player on the right.") +
         "</div>";
     }
 
@@ -841,20 +860,24 @@ export class Game {
     if (items.length > 0 && this.bga.actions.checkAction("actPlayCard", true)) {
       var card_id = items[0].id;
 
-      this.bga.statusBar.addActionButton(
-        _("Play Card"),
-        () => {
-          this.onPlayCard(card_id);
-        },
-        { id: "button_play_card" },
-      );
-      this.bga.statusBar.addActionButton(
-        _("Discard"),
-        () => {
-          this.onDiscardCard(card_id);
-        },
-        { id: "button_discard", color: "red" },
-      );
+      // Printed rules: discard only when no card can be played
+      if (this.canDiscard) {
+        this.bga.statusBar.addActionButton(
+          _("Discard"),
+          () => {
+            this.onDiscardCard(card_id);
+          },
+          { id: "button_discard", color: "red" },
+        );
+      } else {
+        this.bga.statusBar.addActionButton(
+          _("Play Card"),
+          () => {
+            this.onPlayCard(card_id);
+          },
+          { id: "button_play_card" },
+        );
+      }
     } else if (
       items.length > 0 &&
       this.bga.actions.checkAction("actPlayReaction", true)
@@ -1023,6 +1046,24 @@ export class Game {
 
 
 
+  notif_cardDrawnPublic(args) {
+    // Log line only; the drawer gets the card through cardDrawn.
+  }
+
+  /** Server's deck sizes and top discard card (sent at a few sync points). */
+  async notif_deckCounts(args) {
+    this.jackDeck.setCardNumber(args.jackDeckCount);
+    this.treeDeck.setCardNumber(args.treeDeckCount);
+    var top = args.topDiscard
+      ? { id: args.topDiscard.id, card_type_arg: args.topDiscard.type_arg }
+      : null;
+    await this.discardPile.setCardNumber(args.discardCount, top);
+  }
+
+  async notif_deckReshuffled(args) {
+    await this.notif_deckCounts(args);
+  }
+
   notif_targetSelected(args) {
     console.log("notif_targetSelected", args);
 
@@ -1135,8 +1176,16 @@ export class Game {
     );
   }
 
-  notif_modifierPrevented(args) {
+  async notif_modifierPrevented(args) {
     console.log("notif_modifierPrevented", args);
+    var card = { id: args.card_id, card_type_arg: args.card_type_arg };
+    var inHand =
+      this.playerHand &&
+      this.playerHand.getCards().some((c) => c.id == args.card_id);
+    await this.discardPile.addCard(
+      card,
+      inHand ? { fromStock: this.playerHand } : undefined,
+    );
   }
 
   async notif_helpPlaced(args) {
