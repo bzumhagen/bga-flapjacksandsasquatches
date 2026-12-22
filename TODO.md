@@ -27,51 +27,17 @@
 
 ## Implementation Status
 
-### Phase 1: Core Infrastructure ✅ COMPLETED
-- [x] Database schema (dbmodel.sql)
-- [x] Material definitions (material.inc.php) - *pending count verification*
-- [x] Game setup logic (flapjacksandsasquatches.game.php)
-- [x] Statistics configuration (stats.inc.php)
+The game is fully playable on BGA Studio: full games run to the end under real and zombie play. The review findings and the fix batches are tracked in `REVIEW_PLAN.md`.
 
-### Phase 2: Game State Machine ⏳ NEXT
-- [ ] Define all game states (states.inc.php)
-- [ ] Implement state transition logic
-- [ ] Implement state action methods (st*)
-- [ ] Implement state argument methods (arg*)
-
-### Phase 3: Player Actions 🔜 PENDING
-- [ ] Basic card actions (playCard, discard, pass)
-- [ ] Equipment card handlers
-- [ ] Plus/minus card handlers
-- [ ] Help card handlers
-- [ ] Sasquatch card handlers
-- [ ] Action card handlers
-- [ ] Contest card handlers (N/A for base game)
-- [ ] Reaction card handlers
-
-### Phase 4: Dice Rolling & Chopping 🔜 PENDING
-- [ ] Dice roll implementation
-- [ ] Chop token management
-- [ ] Tree completion checks
-- [ ] Win condition checks
-
-### Phase 5: Client-Side Implementation 🔜 PENDING
-- [ ] Game board layout
-- [ ] Card stock management
-- [ ] Player action interface
-- [ ] Notifications & animations
-- [ ] Dice visualization
-
-### Phase 6: Game Statistics & Polish 🔜 PENDING
-- [ ] Statistics tracking
-- [ ] Game options (N/A - base rules only)
-- [ ] Zombie player handling
-- [ ] UI/UX polish
-
-### Phase 7: Testing & Bug Fixes 🔜 PENDING
-- [ ] Unit testing
-- [ ] Multiplayer testing
-- [ ] BGA pre-release checklist
+- [x] Core rules, all base-game cards, reactions, dice, scoring and the tiebreaker
+- [x] Migrated to the module layout (`modules/php/Game.php`, `modules/php/States/`, `modules/js/Game.js`)
+- [x] Zombie play in every state
+- [x] UX pass: tooltips, target buttons with Cancel, "Being played" slot, player panels, dice in the log
+- [x] Statistics wired up
+- [x] Cleanup: no `console.log`, prefixed CSS, smaller images
+- [ ] Pre-alpha checks (minified JS/CSS, spectator, replay, mobile width, turn-based), Game Metadata Manager
+- [ ] Optional: undo before the roll
+- [ ] Card count verification (above)
 
 ---
 
@@ -91,4 +57,4 @@
 
 ---
 
-**Last Updated:** 2025-11-29
+**Last Updated:** 2026-12-22

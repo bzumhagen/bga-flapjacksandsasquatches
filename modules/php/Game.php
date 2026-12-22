@@ -61,6 +61,7 @@ class Game extends \Bga\GameFramework\Table
     private const G_SWITCH_MY_TREE = "switch_tags_my_tree";
     private const G_SWITCH_TARGET_TREE = "switch_tags_target_tree";
     private const G_CHOSEN_CARD = "chosen_card_id";
+    private const G_FIRST_PLAYER = "first_player_id";
 
     public array $jack_cards;
     public array $tree_cards;
@@ -155,6 +156,12 @@ class Game extends \Bga\GameFramework\Table
         }
 
         $this->activeNextPlayer();
+        // Rounds are counted each time play comes back to this player
+        $this->bga->globals->set(
+            self::G_FIRST_PLAYER,
+            (int) $this->getActivePlayerId(),
+        );
+        $this->bga->tableStats->set("rounds_played", 1);
 
         /************ End of the game initialization *****/
 
@@ -1675,6 +1682,7 @@ class Game extends \Bga\GameFramework\Table
                 $axe["equipment_id"],
         );
         $this->toDiscardPile($axe["card_id"]);
+        $this->bga->playerStats->inc("axes_broken", 1, $target_id);
 
         $this->bga->notify->all(
             "equipmentDiscarded",
@@ -2558,6 +2566,7 @@ class Game extends \Bga\GameFramework\Table
             $apprentice_chop = $apprentice_die >= 4 ? 1 : 0;
 
             if ($apprentice_chop && $tree) {
+                $this->bga->playerStats->inc("chops_rolled", 1, $player_id);
                 $new_chop_count = min(
                     $new_chop_count + 1,
                     intval($tree["chops_required"]),
@@ -2829,6 +2838,12 @@ class Game extends \Bga\GameFramework\Table
         // so the lap after that always finds a player.
         for ($i = 0; $i <= $player_count; $i++) {
             $next_player_id = (int) $this->activeNextPlayer();
+            if (
+                $next_player_id ===
+                (int) $this->bga->globals->get(self::G_FIRST_PLAYER, 0)
+            ) {
+                $this->bga->tableStats->inc("rounds_played", 1);
+            }
 
             $skip = (int) $this->getUniqueValueFromDB(
                 "SELECT player_skip_next_turn FROM player WHERE player_id = $next_player_id",

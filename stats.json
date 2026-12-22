@@ -19,12 +19,12 @@
     },
     "chops_rolled": {
       "id": 11,
-      "name": "Total chops rolled",
+      "name": "Total chops rolled (including Apprentice)",
       "type": "int"
     },
     "axes_broken": {
       "id": 12,
-      "name": "Axes broken",
+      "name": "Axes broken (by dice or Axe Break)",
       "type": "int"
     },
     "sasquatch_cards_played": {
