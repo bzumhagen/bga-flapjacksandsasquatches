@@ -17,9 +17,8 @@
  * This file is loaded in your game logic class constructor, ie these variables
  * are available everywhere in your game logic code.
  *
- * Card counts: 136 cards (101 red + 35 trees), the base game without Side of Bacon,
- * matching the rulebook. Source: the BoardGameGeek wiki component list
- * (Flapjacks set to 4, not the wiki's 5, so the totals fit; see TODO.md).
+ * Card counts: 135 cards (100 red + 35 trees), the base game without Side of Bacon.
+ * Source: the printer's card files (one page per physical card).
  */
 
 // Red cards (Jack Deck) - card definitions with quantities
@@ -282,7 +281,7 @@ $this->jack_cards = [
         ),
         "modifier" => 2,
         "persistent" => false,
-        "qty" => 4,
+        "qty" => 3,
         "sprite_position" => 37, // Row 4, Col 1
         "targeted" => "self",
     ],

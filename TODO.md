@@ -3,17 +3,18 @@
 ## Critical Items
 
 ### Card Count Verification
-**Status:** DONE (best available source)  
+**Status:** DONE  
 **Priority:** Medium  
 **Current State:**
-- Red Cards (Jack Deck): 101 cards
+- Red Cards (Jack Deck): 100 cards
 - Tree Cards (Tree Deck): 35 cards
-- **Total: 136 cards**, matching the rulebook's "136 playing cards" (base game, without the Side of Bacon expansion)
+- **Total: 135 cards** (base game, without the Side of Bacon expansion)
 
-**Source:** BoardGameGeek wiki component list (https://boardgamegeek.com/wiki/page/thing:39862:moreinfo).
-- Changed: Flapjacks 3 -> 4, Cottonwood 6 -> 7, Red Oak 5 -> 6. Every other card already matched.
-- The wiki lists 5x Flapjacks, but its own Plus/Minus total (28) and the 136 base count only fit 4 Flapjacks with 3 Side of Bacon.
-- To confirm from a physical copy: 3 Side of Bacon cards (bacon logo, bottom right) means Flapjacks is 4; 5 Flapjacks means the wiki was right.
+**Source:** the printer's card files ("Flapjacks and Sasquatches Red Cards.pdf" and "... Tree Cards.pdf"),
+one page per physical card: 125 red faces (100 base + 25 Side of Bacon), 35 trees, plus a back each.
+- Changed: Cottonwood 6 -> 7, Red Oak 5 -> 6. Every red card already matched.
+- With the 25 expansion cards and 4 player reference cards the box holds 164 cards, matching the
+  BoardGameGeek wiki total. The rulebook's "136 playing cards" is one off; the print files win.
 
 **Impact:** Low - game logic works with any quantities defined in material.inc.php
 
