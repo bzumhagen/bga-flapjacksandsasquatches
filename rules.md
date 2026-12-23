@@ -195,4 +195,72 @@ a chopping roll and
 play moves to the next
 player on your left.
 
+## Side of Bacon expansion
 
+Choose "Side of Bacon" in the Expansion table option to shuffle these 25
+cards into the Jack Deck.
+
+### Equipment, Plus/Minus and Help cards
+Double Bladed Axe: An axe that adds one die to
+your chopping roll (4 dice). Like any axe it
+can be stolen, broken or hit by Axe Break.
+Side of Bacon: Add one die to your next
+chopping roll. It can be played together with
+Flapjacks or Shortstack. It waits in play until
+you make a chopping roll.
+Babe: A help card. Roll two separate dice each
+turn in addition to your chopping roll, even
+without an axe. Like Apprentice dice, Babe's
+dice never count towards an axe break. With
+both Babe and Apprentice you roll 3 separate
+dice. Sasquatch cards scare Babe away like any
+help card, and Lure Help cannot take Babe.
+
+### Action cards
+Beavers: Discard any one player's tree in
+play, with its chop tokens. You may choose
+your own tree.
+Babe Biscuit: Take Babe from an opponent, or
+from the discard pile. You can only play it
+when Babe is in one of those places.
+Give Me a Hand: Choose an opponent. On their
+next chopping roll, one of the chops they roll
+goes to your tree instead (this can finish
+your tree and win you the game on their turn).
+If their roll has no chops, or you have no tree
+in play, the card stays on them until a later
+roll gives you a chop. Apprentice and Babe dice
+never count. A second Give Me a Hand on the same
+player replaces the first.
+
+### Sasquatch and Reaction cards
+Sasquatch Rampage: Every player, including the
+one who played it, discards their hand. At the
+start of their next turn each player draws a new
+hand of 3 cards before the usual draw. Debunk
+stops it.
+Northern Justice: Stops Steal Axe or Steal
+Equipment. Any player may play it, even if they
+are not the one being robbed. The player caught
+stealing loses their chopping roll this turn.
+Draw another card to replace Northern Justice.
+
+### Contest cards
+Play a contest card on any opponent. You and
+the opponent each roll one die; on a tie you
+both roll again until one is higher. No card
+can stop a contest.
+Log Rolling: The lower roller loses their
+next turn.
+Axe Throw: The higher roller gets 2 extra dice
+on their next chopping roll.
+Speed Climb: The higher roller keeps the card
+as 2 points. These points count towards the
+21 needed to win, and Switch Tags cannot take
+them.
+Chainsaw Carving: The higher roller keeps the
+chainsaw as equipment. The chainsaw rolls 5
+dice instead of your axe and breaks like an
+axe, on 3 breaks. It is not an axe: Axe Break
+and Steal Axe cannot touch it, but Steal
+Equipment and That Darn Sasquatch can.

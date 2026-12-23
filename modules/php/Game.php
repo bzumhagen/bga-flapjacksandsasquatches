@@ -158,6 +158,9 @@ class Game extends \Bga\GameFramework\Table
                 "axes_broken",
                 "sasquatch_cards_played",
                 "reaction_cards_played",
+                "contests_won",
+                "bonus_points",
+                "chops_received",
             ],
             0,
         );
@@ -2400,6 +2403,7 @@ class Game extends \Bga\GameFramework\Table
                 continue; // no tree to chop: the chop stays with the roller
             }
             $chops--;
+            $this->bga->playerStats->inc("chops_received", 1, $source_id);
             $new_count = min(
                 (int) $tree["chop_count"] + 1,
                 (int) $tree["chops_required"],
@@ -2488,6 +2492,7 @@ class Game extends \Bga\GameFramework\Table
 
         $winner_id = $player_die > $target_die ? $player_id : $target_id;
         $loser_id = $winner_id === $player_id ? $target_id : $player_id;
+        $this->bga->playerStats->inc("contests_won", 1, $winner_id);
         $this->bga->notify->all(
             "contestWon",
             clienttranslate('${player_name} wins ${card_name} against ${target_name}'),
@@ -2523,6 +2528,11 @@ class Game extends \Bga\GameFramework\Table
 
             case self::CARD_SPEED_CLIMB:
                 $this->cards->moveCard($card_id, "bonus", $winner_id);
+                $this->bga->playerStats->inc(
+                    "bonus_points",
+                    (int) $card_def["points"],
+                    $winner_id,
+                );
                 $score = $this->recomputeScore($winner_id);
                 $this->bga->notify->all(
                     "bonusPoints",

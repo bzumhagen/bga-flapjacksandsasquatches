@@ -322,9 +322,10 @@ export class Game {
             var tA = typeWeights[role(defA)] || 0;
             var tB = typeWeights[role(defB)] || 0;
             if (tA !== tB) return tA - tB;
-            // Axe equipment always first
-            var axeA = defA && defA.subtype === "axe" ? 0 : 1;
-            var axeB = defB && defB.subtype === "axe" ? 0 : 1;
+            // The chopping tool (axe or chainsaw) always first
+            var isTool = (def) => def && (def.subtype === "axe" || def.subtype === "chainsaw");
+            var axeA = isTool(defA) ? 0 : 1;
+            var axeB = isTool(defB) ? 0 : 1;
             if (axeA !== axeB) return axeA - axeB;
             // Within same group, sort by card id (play order)
             return Number(a.id) - Number(b.id);

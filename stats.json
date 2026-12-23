@@ -36,6 +36,21 @@
       "id": 14,
       "name": "Reaction cards played",
       "type": "int"
+    },
+    "contests_won": {
+      "id": 15,
+      "name": "Contests won (Side of Bacon)",
+      "type": "int"
+    },
+    "bonus_points": {
+      "id": 16,
+      "name": "Points from Speed Climb (Side of Bacon)",
+      "type": "int"
+    },
+    "chops_received": {
+      "id": 17,
+      "name": "Chops received from Give Me a Hand (Side of Bacon)",
+      "type": "int"
     }
   }
 }

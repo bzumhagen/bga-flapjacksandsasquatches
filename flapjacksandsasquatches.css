@@ -483,11 +483,17 @@
 }
 
 .fj_contest_row {
-    display: flex;
+    /* Equal outer columns keep the two dice centred; the tie label sits in
+       the right-hand one */
+    display: grid;
+    grid-template-columns: 1fr auto auto 1fr;
     align-items: center;
-    justify-content: center;
-    gap: 24px;
+    column-gap: 24px;
     margin: 10px 0;
+}
+
+.fj_contest_row > .fj_contest_side:first-child {
+    grid-column: 2;
 }
 
 .fj_contest_side {
@@ -499,6 +505,7 @@
 }
 
 .fj_contest_tie {
+    justify-self: start;
     font-size: 13px;
     color: #a33;
     font-weight: bold;
