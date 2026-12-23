@@ -61,9 +61,13 @@ class Game extends \Bga\GameFramework\Table
     public const CARD_BABE_BISCUIT = 33;
     public const CARD_SASQUATCH_RAMPAGE = 34;
     public const CARD_NORTHERN_JUSTICE = 35;
+    public const CARD_LOG_ROLLING = 37;
+    public const CARD_AXE_THROW = 38;
+    public const CARD_SPEED_CLIMB = 39;
+    public const CARD_CHAINSAW_CARVING = 40;
 
     /** Expansion cards whose effects are not written yet: kept out of the deck. */
-    private const UNIMPLEMENTED_CARDS = [36, 37, 38, 39, 40];
+    private const UNIMPLEMENTED_CARDS = [36];
 
     // Table options (gameoptions.json)
     public const OPTION_EXPANSION = 100;
@@ -260,6 +264,15 @@ class Game extends \Bga\GameFramework\Table
              JOIN card c ON ct.card_id = c.card_id
              ORDER BY ct.cut_order ASC",
         );
+        // Speed Climb cards won in contests: bonus points beside the cut pile
+        $result["bonusCards"] = array_values(array_map(
+            fn($card) => [
+                "player_id" => (int) $card["location_arg"],
+                "card_id" => (int) $card["id"],
+                "card_type_arg" => (int) $card["type_arg"],
+            ],
+            $this->cards->getCardsInLocation("bonus"),
+        ));
 
         return $result;
     }
@@ -1390,6 +1403,15 @@ class Game extends \Bga\GameFramework\Table
                 }
                 break;
 
+            case "contest":
+                $this->resolveContest(
+                    $pending_card_id,
+                    $card_def,
+                    $target_id,
+                    $player_id,
+                );
+                break;
+
             case "sasquatch":
                 $next = $this->resolveSasquatch(
                     $pending_card_id,
@@ -2269,16 +2291,8 @@ class Game extends \Bga\GameFramework\Table
         $this->cards->moveCard($my_tree["card_id"], "treecut", $target_id);
         $this->cards->moveCard($their_tree["card_id"], "treecut", $player_id);
 
-        $my_new_score = (int) $this->getUniqueValueFromDB(
-            "SELECT COALESCE(SUM(points_value), 0) FROM cut_tree
-             WHERE player_id = $player_id",
-        );
-        $their_new_score = (int) $this->getUniqueValueFromDB(
-            "SELECT COALESCE(SUM(points_value), 0) FROM cut_tree
-             WHERE player_id = $target_id",
-        );
-        $this->bga->playerScore->set($player_id, $my_new_score);
-        $this->bga->playerScore->set($target_id, $their_new_score);
+        $my_new_score = $this->recomputeScore($player_id);
+        $their_new_score = $this->recomputeScore($target_id);
 
         $this->bga->notify->all(
             "switchTags",
@@ -2296,6 +2310,120 @@ class Game extends \Bga\GameFramework\Table
         );
 
         return null;
+    }
+
+    /**
+     * Contests (Side of Bacon): the player and the target each roll one die,
+     * rolling again on a tie; the higher roll wins the card's prize.
+     */
+    function resolveContest($card_id, $card_def, $target_id, $player_id): void
+    {
+        $round = 0;
+        do {
+            $round++;
+            $player_die = bga_rand(1, 6);
+            $target_die = bga_rand(1, 6);
+            $this->bga->notify->all(
+                "contestRoll",
+                $player_die === $target_die
+                    ? clienttranslate(
+                        '${card_name}: ${player_name} rolls ${player_die}, ${target_name} rolls ${target_die}. A tie: both roll again',
+                    )
+                    : clienttranslate(
+                        '${card_name}: ${player_name} rolls ${player_die}, ${target_name} rolls ${target_die}',
+                    ),
+                [
+                    "player_id" => $player_id,
+                    "target_id" => $target_id,
+                    "card_name" => $card_def["name"],
+                    "i18n" => ["card_name"],
+                    "card_type_arg" => $card_def["id"],
+                    "player_die" => $player_die,
+                    "target_die" => $target_die,
+                    "round" => $round,
+                ],
+            );
+        } while ($player_die === $target_die);
+
+        $winner_id = $player_die > $target_die ? $player_id : $target_id;
+        $loser_id = $winner_id === $player_id ? $target_id : $player_id;
+        $this->bga->notify->all(
+            "contestWon",
+            clienttranslate('${player_name} wins ${card_name} against ${target_name}'),
+            [
+                "player_id" => $winner_id,
+                "target_id" => $loser_id,
+                "card_name" => $card_def["name"],
+                "i18n" => ["card_name"],
+                "card_type_arg" => $card_def["id"],
+            ],
+        );
+
+        switch ($card_def["id"]) {
+            case self::CARD_LOG_ROLLING:
+                $this->toDiscardPile($card_id);
+                $this->DbQuery(
+                    "UPDATE player SET player_skip_next_turn = 1
+                     WHERE player_id = $loser_id",
+                );
+                $this->bga->notify->all(
+                    "loseNextTurn",
+                    clienttranslate(
+                        '${player_name} falls off the log and loses their next turn!',
+                    ),
+                    ["player_id" => $loser_id],
+                );
+                break;
+
+            case self::CARD_AXE_THROW:
+                // A +2 plus/minus card, spent on the winner's next chopping roll
+                $this->resolvePlusMinus($card_id, $card_def, $winner_id);
+                break;
+
+            case self::CARD_SPEED_CLIMB:
+                $this->cards->moveCard($card_id, "bonus", $winner_id);
+                $score = $this->recomputeScore($winner_id);
+                $this->bga->notify->all(
+                    "bonusPoints",
+                    clienttranslate('${player_name} gains ${points} points from ${card_name}'),
+                    [
+                        "player_id" => $winner_id,
+                        "points" => $card_def["points"],
+                        "card_name" => $card_def["name"],
+                        "i18n" => ["card_name"],
+                        "card_id" => $card_id,
+                        "card_type_arg" => $card_def["id"],
+                        "new_score" => $score,
+                    ],
+                );
+                break;
+
+            case self::CARD_CHAINSAW_CARVING:
+                // Equipment of its own subtype (see getChoppingRollInfo)
+                $this->resolveEquipment($card_id, $card_def, $winner_id);
+                break;
+
+            default:
+                $this->toDiscardPile($card_id);
+                break;
+        }
+    }
+
+    /**
+     * Set a player's score from their cut trees plus bonus cards (Speed
+     * Climb), after a change that is not a simple addition.
+     */
+    public function recomputeScore(int $player_id): int
+    {
+        $score = (int) $this->getUniqueValueFromDB(
+            "SELECT COALESCE(SUM(points_value), 0) FROM cut_tree
+             WHERE player_id = $player_id",
+        );
+        foreach ($this->cards->getCardsInLocation("bonus", $player_id) as $card) {
+            $score += (int) ($this->jack_cards[(int) $card["type_arg"]]["points"] ?? 0);
+        }
+        $this->bga->playerScore->set($player_id, $score);
+        return $score;
     }
 
     /**
@@ -2656,7 +2784,7 @@ class Game extends \Bga\GameFramework\Table
     }
 
     /**
-     * Whether a player has an axe or Long Saw & Partner.
+     * Whether a player has an axe, a chainsaw or Long Saw & Partner.
      */
     function playerHasChoppingTool($player_id)
     {
@@ -2667,11 +2795,12 @@ class Game extends \Bga\GameFramework\Table
         if ($long_saw) {
             return true;
         }
-        $axe = $this->getObjectFromDB(
+        $tool = $this->getObjectFromDB(
             "SELECT equipment_id FROM player_equipment
-             WHERE player_id = $player_id AND equipment_type = 'axe'",
+             WHERE player_id = $player_id AND equipment_type IN ('axe', 'chainsaw')
+             LIMIT 1",
         );
-        return $axe !== null;
+        return $tool !== null;
     }
 
     /**
@@ -2728,11 +2857,22 @@ class Game extends \Bga\GameFramework\Table
              WHERE pe.player_id = $player_id AND pe.equipment_type = 'axe'",
         );
 
+        // Side of Bacon: a chainsaw won in Chainsaw Carving replaces the axe
+        $chainsaw = $this->getObjectFromDB(
+            "SELECT equipment_id, card_id FROM player_equipment
+             WHERE player_id = $player_id AND equipment_type = 'chainsaw'",
+        );
+
         $using_long_saw = $long_saw !== null;
+        // Precedence: Long Saw & Partner, then the chainsaw, then the axe
+        $using_chainsaw = !$using_long_saw && $chainsaw !== null;
 
         if ($using_long_saw) {
             $base_dice = $this->game_constants["long_saw_dice"];
             $tool_name = clienttranslate("Long Saw & Partner");
+        } elseif ($using_chainsaw) {
+            $base_dice = $this->game_constants["chainsaw_dice"];
+            $tool_name = clienttranslate("Chainsaw");
         } elseif ($axe) {
             $base_dice = $this->game_constants["base_axe_dice"];
             $axe_def = $this->jack_cards[intval($axe["card_type_arg"])];
@@ -2761,6 +2901,7 @@ class Game extends \Bga\GameFramework\Table
             "using_long_saw" => $using_long_saw,
             "tool_name" => $tool_name,
             "long_saw" => $long_saw,
+            "chainsaw" => $using_chainsaw ? $chainsaw : null,
             "axe" => $axe,
         ];
     }
@@ -2775,6 +2916,7 @@ class Game extends \Bga\GameFramework\Table
         $total_dice = $info["total_dice"];
         $using_long_saw = $info["using_long_saw"];
         $long_saw = $info["long_saw"];
+        $chainsaw = $info["chainsaw"];
         $axe = $info["axe"];
         $did_chopping_roll = false;
         $axe_def = $axe ? $this->jack_cards[intval($axe["card_type_arg"])] : null;
@@ -2795,10 +2937,16 @@ class Game extends \Bga\GameFramework\Table
             }
         }
 
-        // Axe break / Long Saw failure
+        // Axe break / chainsaw break / Long Saw failure
         $axe_broke = false;
+        $chainsaw_broke = false;
         $long_saw_failed = false;
-        if ($using_long_saw) {
+        if ($chainsaw) {
+            // The chainsaw is used instead of the axe, and breaks like one
+            $did_chopping_roll = true;
+            $chainsaw_broke =
+                $breaks >= $this->game_constants["axe_break_threshold"];
+        } elseif ($using_long_saw) {
             $did_chopping_roll = true;
             if (
                 $breaks + $misses >=
@@ -2896,6 +3044,7 @@ class Game extends \Bga\GameFramework\Table
                 "new_chop_count" => $new_chop_count,
                 "using_long_saw" => $using_long_saw,
                 "axe_broke" => $axe_broke,
+                "chainsaw_broke" => $chainsaw_broke,
                 "long_saw_failed" => $long_saw_failed,
             ],
         );
@@ -2953,6 +3102,23 @@ class Game extends \Bga\GameFramework\Table
                     "player_id" => $player_id,
                     "card_id" => $axe["card_id"],
                     "card_type_arg" => $axe_def["id"],
+                ],
+            );
+        }
+
+        if ($chainsaw_broke) {
+            $this->DbQuery(
+                "DELETE FROM player_equipment WHERE equipment_id = " .
+                    $chainsaw["equipment_id"],
+            );
+            $this->toDiscardPile($chainsaw["card_id"]);
+            $this->bga->notify->all(
+                "equipmentDiscarded",
+                clienttranslate('${player_name}\'s chainsaw breaks!'),
+                [
+                    "player_id" => $player_id,
+                    "card_id" => $chainsaw["card_id"],
+                    "card_type_arg" => self::CARD_CHAINSAW_CARVING,
                 ],
             );
         }

@@ -256,6 +256,23 @@
     flex: 3;
 }
 
+/* Speed Climb cards won in contests (Side of Bacon), beside the cut pile */
+.fj_cut_pile_row {
+    display: flex;
+    gap: 8px;
+}
+
+.fj_bonus_pile {
+    flex: 0 0 auto;
+    display: flex;
+    gap: 6px;
+    align-items: flex-start;
+}
+
+.fj_bonus_pile:empty {
+    display: none;
+}
+
 /* bga-cards: jack card front/back */
 .fj-jack-card-front,
 .fj-jack-card-back {
@@ -440,6 +457,66 @@
 .fj-apprentice-die .bga-dice_die-face[data-face="5"]::after,
 .fj-apprentice-die .bga-dice_die-face[data-face="6"]::after {
     background-position: calc(100% / 3 * 2) center;
+}
+
+/* Contest dice (Side of Bacon): plain numbers */
+.fj-number-die {
+    box-shadow: 1px 2px 4px rgba(0, 0, 0, 0.3);
+}
+
+.fj-number-die.bga-dice_die {
+    --bga-dice_border-radius: 10% !important;
+}
+
+.fj-number-die .bga-dice_die-face {
+    background: #f4ead5;
+    color: #654321;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 24px;
+    font-weight: bold;
+}
+
+.fj-number-die .bga-dice_die-face::after {
+    content: attr(data-face);
+}
+
+.fj_contest_row {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 24px;
+    margin: 10px 0;
+}
+
+.fj_contest_side {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+    font-weight: bold;
+}
+
+.fj_contest_tie {
+    font-size: 13px;
+    color: #a33;
+    font-weight: bold;
+}
+
+.fj_log_number_die {
+    display: inline-block;
+    min-width: 18px;
+    height: 18px;
+    line-height: 18px;
+    margin: 0 1px;
+    border-radius: 3px;
+    background: #f4ead5;
+    border: 1px solid #b8a37a;
+    color: #654321;
+    font-weight: bold;
+    text-align: center;
+    vertical-align: middle;
 }
 
 .fj_apprentice_row {

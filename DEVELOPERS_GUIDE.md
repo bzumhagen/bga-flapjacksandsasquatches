@@ -115,7 +115,7 @@ Stored with `$this->bga->globals`. The constants are at the top of `Game.php`:
 
 | Table / column | Purpose |
 |----------------|---------|
-| `card` | BGA Deck storage. Locations: `deck`, `hand`, `limbo` (being played), `discard`, `equipment` / `help` / `modifier` (in play), `treedeck`, `treeactive`, `treecut`, `treediscard`. |
+| `card` | BGA Deck storage. Locations: `deck`, `hand`, `limbo` (being played), `discard`, `equipment` / `help` / `modifier` (in play), `bonus` (Speed Climb cards won, counted in the score by `recomputeScore()`), `treedeck`, `treeactive`, `treecut`, `treediscard`. |
 | `player.player_skip_next_turn` | The player loses their next turn |
 | `player.player_current_tree_id` | The player's active tree |
 | `active_tree` | The tree each player is chopping (chop count, chops required, points) |

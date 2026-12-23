@@ -30,6 +30,7 @@ export class Game {
     this.playerHand = null;
     this.inPlayStocks = {};
     this.cutPileStocks = {};
+    this.bonusStocks = {}; // Speed Climb cards won (Side of Bacon)
     this.treeStocks = {};
     this.chopTokenStocks = {};
 
@@ -48,6 +49,11 @@ export class Game {
     this.apprenticeDiceManager = new BgaDice.Manager({
       animationManager: this.animationManager,
       type: "fj-apprentice-die",
+    });
+    // Contest dice (Side of Bacon) show plain numbers
+    this.contestDiceManager = new BgaDice.Manager({
+      animationManager: this.animationManager,
+      type: "fj-number-die",
     });
   }
 
@@ -171,9 +177,14 @@ export class Game {
         '<div class="fj_card_area_label">' +
         _("Cut Trees") +
         "</div>" +
+        '<div class="fj_cut_pile_row">' +
         '<div class="fj_cut_pile" id="fj_cut_pile_' +
         player_id +
         '"></div>' +
+        '<div class="fj_bonus_pile" id="fj_bonus_pile_' +
+        player_id +
+        '"></div>' +
+        "</div>" +
         "</div>" +
         "</div>" +
         "</div>"
@@ -302,8 +313,13 @@ export class Game {
             var defA = this.gamedatas.jackCards[a.card_type_arg];
             var defB = this.gamedatas.jackCards[b.card_type_arg];
             var typeWeights = { equipment: 1, help: 2, plus_minus: 3 };
-            var tA = defA ? typeWeights[defA.type] || 0 : 0;
-            var tB = defB ? typeWeights[defB.type] || 0 : 0;
+            // Contest prizes in play: the chainsaw is equipment, Axe Throw a +2
+            var role = (def) =>
+              def && def.type === "contest"
+                ? def.subtype ? "equipment" : "plus_minus"
+                : def && def.type;
+            var tA = typeWeights[role(defA)] || 0;
+            var tB = typeWeights[role(defB)] || 0;
             if (tA !== tB) return tA - tB;
             // Axe equipment always first
             var axeA = defA && defA.subtype === "axe" ? 0 : 1;
@@ -317,6 +333,10 @@ export class Game {
       this.cutPileStocks[player_id] = new BgaCards.LineStock(
         this.treeCardManager,
         $("fj_cut_pile_" + player_id),
+      );
+      this.bonusStocks[player_id] = new BgaCards.LineStock(
+        this.jackCardManager,
+        $("fj_bonus_pile_" + player_id),
       );
 
       // Active tree stock (one card at a time)
@@ -469,6 +489,13 @@ export class Game {
           card_type_arg: ct.card_type_arg,
         });
       }
+    }
+
+    for (var b of gamedatas.bonusCards || []) {
+      this.bonusStocks[b.player_id].addCard({
+        id: b.card_id,
+        card_type_arg: b.card_type_arg,
+      });
     }
   }
 
@@ -852,6 +879,9 @@ export class Game {
     if (args.axe_broke) {
       html += '<div class="fj_roll_warning">' + _("The axe breaks!") + "</div>";
     }
+    if (args.chainsaw_broke) {
+      html += '<div class="fj_roll_warning">' + _("The chainsaw breaks!") + "</div>";
+    }
     if (args.long_saw_failed) {
       html +=
         '<div class="fj_roll_warning">' +
@@ -901,6 +931,66 @@ export class Game {
     label.className = "fj_apprentice_label";
     label.textContent = labelText;
     row.appendChild(label);
+  }
+
+  /**
+   * A contest round (Side of Bacon): both players' dice side by side, in the
+   * roll slot. Ties add another round under the first.
+   */
+  async showContestRoll(args) {
+    var area = $("fj_chop_roll_area");
+    if (args.round == 1 || !area || !area.classList.contains("fj_contest")) {
+      if (area) area.remove();
+      this.chopDiceStock = null;
+      this.apprenticeDiceStock = null;
+      var def = this.gamedatas.jackCards[args.card_type_arg];
+      var rollSlot = $("fj_roll_slot");
+      if (!rollSlot) return;
+      rollSlot.insertAdjacentHTML(
+        "beforeend",
+        '<div id="fj_chop_roll_area" class="fj_chop_roll_results fj_contest">' +
+          "<h3>" + (def ? _(def.name) : "") + "</h3>" +
+          '<div id="fj_contest_rounds"></div></div>',
+      );
+    }
+
+    var row = document.createElement("div");
+    row.className = "fj_contest_row";
+    $("fj_contest_rounds").appendChild(row);
+
+    var sides = [
+      [args.player_id, args.player_die],
+      [args.target_id, args.target_die],
+    ];
+    var rolls = [];
+    for (var i = 0; i < sides.length; i++) {
+      var player = this.gamedatas.players[sides[i][0]];
+      var cell = document.createElement("div");
+      cell.className = "fj_contest_side";
+      var name = document.createElement("span");
+      name.className = "fj_contest_name";
+      if (player) {
+        name.textContent = player.name;
+        name.style.color = "#" + player.color;
+      }
+      var diceEl = document.createElement("div");
+      cell.appendChild(name);
+      cell.appendChild(diceEl);
+      row.appendChild(cell);
+
+      // Unique die ids across the rounds of one contest
+      var die = [{ id: 1000 + args.round * 2 + i, face: Number(sides[i][1]) }];
+      var stock = new BgaDice.LineStock(this.contestDiceManager, diceEl);
+      rolls.push(stock.addDice(die).then(() => stock.rollDice(die)));
+    }
+    await Promise.all(rolls);
+
+    if (Number(args.player_die) === Number(args.target_die)) {
+      var tie = document.createElement("span");
+      tie.className = "fj_contest_tie";
+      tie.textContent = _("Tie! Roll again");
+      row.appendChild(tie);
+    }
   }
 
   async showApprenticeRoll(args) {
@@ -1579,6 +1669,44 @@ export class Game {
   notif_caughtStealing(args) {
   }
 
+  /** Contests (Side of Bacon): one round of both players' dice. */
+  async notif_contestRoll(args) {
+    await this.showContestRoll(args);
+  }
+
+  notif_contestWon(args) {
+    var rounds = $("fj_contest_rounds");
+    var winner = this.gamedatas.players[args.player_id];
+    if (!rounds || !winner) return;
+    rounds.insertAdjacentHTML(
+      "afterend",
+      '<div class="fj_roll_summary">' +
+        _("${player_name} wins!").replace(
+          "${player_name}",
+          '<span style="color:#' + winner.color + '">' + winner.name + "</span>",
+        ) +
+        "</div>",
+    );
+  }
+
+  /** Log Rolling: the loser skips their next turn. */
+  notif_loseNextTurn(args) {
+    this.setSkipTurnIndicator(args.player_id, true);
+  }
+
+  /** Speed Climb: the card goes beside the winner's cut pile as points. */
+  async notif_bonusPoints(args) {
+    var card = { id: args.card_id, card_type_arg: args.card_type_arg };
+    var fromStock = this.sourceStockFor(args.card_id);
+    await this.bonusStocks[args.player_id].addCard(
+      card,
+      fromStock ? { fromStock: fromStock } : undefined,
+    );
+    if (this["scoreCounter_" + args.player_id]) {
+      this["scoreCounter_" + args.player_id].toValue(args.new_score);
+    }
+  }
+
   async notif_modifierRemoved(args) {
     var card = { id: args.card_id, card_type_arg: args.card_type_arg };
     var stock = this.inPlayStocks[args.player_id];
@@ -1634,6 +1762,12 @@ export class Game {
             .map((f) => '<span class="fj_log_die fj_log_apprentice_' + f + '"></span>')
             .join("");
         }
+        // Contest dice: plain numbers
+        ["player_die", "target_die"].forEach((key) => {
+          if (log.indexOf("${" + key + "}") !== -1 && /^[1-6]$/.test(String(args[key]))) {
+            args[key] = '<span class="fj_log_number_die">' + args[key] + "</span>";
+          }
+        });
         if (log.indexOf("${die_result}") !== -1 &&
             /^[1-6]$/.test(String(args.die_result))) {
           args.die_result =

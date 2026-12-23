@@ -472,6 +472,8 @@ $this->jack_cards = [
         "qty" => 2,
         "sprite_position" => 33, // Row 3, Col 6
         "targeted" => "others",
+        // The winner keeps the card as a +2 plus/minus card until their next roll
+        "modifier" => 2,
         "expansion" => "bacon",
     ],
     39 => [
@@ -484,6 +486,8 @@ $this->jack_cards = [
         "qty" => 2,
         "sprite_position" => 25, // Row 2, Col 7
         "targeted" => "others",
+        // The winner keeps the card as bonus points (not a cut tree)
+        "points" => 2,
         "expansion" => "bacon",
     ],
     40 => [
@@ -496,6 +500,8 @@ $this->jack_cards = [
         "qty" => 2,
         "sprite_position" => 34, // Row 3, Col 7
         "targeted" => "others",
+        // The winner keeps the card as equipment: 5 dice instead of an axe
+        "subtype" => "chainsaw",
         "expansion" => "bacon",
     ],
 ];
@@ -597,6 +603,7 @@ $this->game_constants = [
     "base_axe_dice" => 3, // Standard axe rolls 3 dice
     "long_saw_dice" => 5, // Long Saw & Partner rolls 5 dice
     "long_saw_break_threshold" => 4, // Long Saw breaks on 4+ misses/breaks combined
+    "chainsaw_dice" => 5, // Chainsaw (Side of Bacon) rolls 5 dice, breaks like an axe
 ];
 
 // Card deck locations
