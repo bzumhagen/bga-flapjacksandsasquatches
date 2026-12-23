@@ -17,11 +17,9 @@
  * This file is loaded in your game logic class constructor, ie these variables
  * are available everywhere in your game logic code.
  *
- * NOTE: Card counts are based on physical card count from owner's copy.
- * Current total: 133 cards (100 red + 33 trees)
- * Expected total per game box: 136 cards
- * TODO: Verify actual card counts with complete/official copy (missing 3 cards)
- * Likely candidates for adjustment: Chopping Axe, Winded, Flapjacks, or Debunk
+ * Card counts: 136 cards (101 red + 35 trees), the base game without Side of Bacon,
+ * matching the rulebook. Source: the BoardGameGeek wiki component list
+ * (Flapjacks set to 4, not the wiki's 5, so the totals fit; see TODO.md).
  */
 
 // Red cards (Jack Deck) - card definitions with quantities
@@ -284,7 +282,7 @@ $this->jack_cards = [
         ),
         "modifier" => 2,
         "persistent" => false,
-        "qty" => 3,
+        "qty" => 4,
         "sprite_position" => 37, // Row 4, Col 1
         "targeted" => "self",
     ],
@@ -373,7 +371,7 @@ $this->tree_cards = [
         "name" => clienttranslate("Cottonwood"),
         "chops_required" => 5,
         "points" => 6,
-        "qty" => 6,
+        "qty" => 7,
         "sprite_position" => 2, // Row 0, Col 2
     ],
     4 => [
@@ -391,7 +389,7 @@ $this->tree_cards = [
         "name" => clienttranslate("Red Oak"),
         "chops_required" => 6,
         "points" => 7,
-        "qty" => 5,
+        "qty" => 6,
         "sprite_position" => 4, // Row 1, Col 0
     ],
     6 => [

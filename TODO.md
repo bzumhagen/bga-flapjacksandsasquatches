@@ -3,23 +3,17 @@
 ## Critical Items
 
 ### Card Count Verification
-**Status:** PENDING  
+**Status:** DONE (best available source)  
 **Priority:** Medium  
 **Current State:**
-- Red Cards (Jack Deck): 100 cards
-- Tree Cards (Tree Deck): 33 cards
-- **Total: 133 cards**
-- **Expected: 136 cards (per game box)**
-- **Missing: 3 cards**
+- Red Cards (Jack Deck): 101 cards
+- Tree Cards (Tree Deck): 35 cards
+- **Total: 136 cards**, matching the rulebook's "136 playing cards" (base game, without the Side of Bacon expansion)
 
-**Action Required:**
-- Verify official card list from publisher or complete game copy
-- Most likely candidates for incorrect counts:
-  - Chopping Axe (currently 5, might be 6)
-  - Winded (currently 3, might be 4)
-  - Flapjacks (currently 3, might be 4)
-  - Debunk (currently 3, might be 4)
-  - Or any other common card type
+**Source:** BoardGameGeek wiki component list (https://boardgamegeek.com/wiki/page/thing:39862:moreinfo).
+- Changed: Flapjacks 3 -> 4, Cottonwood 6 -> 7, Red Oak 5 -> 6. Every other card already matched.
+- The wiki lists 5x Flapjacks, but its own Plus/Minus total (28) and the 136 base count only fit 4 Flapjacks with 3 Side of Bacon.
+- To confirm from a physical copy: 3 Side of Bacon cards (bacon logo, bottom right) means Flapjacks is 4; 5 Flapjacks means the wiki was right.
 
 **Impact:** Low - game logic works with any quantities defined in material.inc.php
 
