@@ -1,6 +1,6 @@
 # Flapjacks and Sasquatches - Developer's Guide
 
-A Board Game Arena implementation of the card game "Flapjacks and Sasquatches" (2-8 players, base game only). This guide maps out the architecture so you know where to look when contributing or debugging.
+A Board Game Arena implementation of the card game "Flapjacks and Sasquatches" (2-8 players, base game plus the Side of Bacon expansion as a table option). This guide maps out the architecture so you know where to look when contributing or debugging.
 
 ## Tech Stack
 
@@ -21,7 +21,7 @@ A Board Game Arena implementation of the card game "Flapjacks and Sasquatches" (
 | `dbmodel.sql` | Custom tables and `player` columns. |
 | `stats.json` | Table and player statistics. |
 | `gameinfos.inc.php` | Player counts, colours, metadata. |
-| `gameoptions.json`, `gamepreferences.json` | Empty: no variants or preferences. |
+| `gameoptions.json`, `gamepreferences.json` | Option 100 "Expansion": Base game / Side of Bacon (`Game::isExpansionOn()`). No preferences. |
 | `rules.md` | Rules reference. |
 | `REVIEW_PLAN.md` | The review findings and the batches of fixes, with playtest notes. |
 | `BGA_PLATFORM_GUIDE.md`, `IMPLEMENTATION_PLAN.md` | Background notes from the first implementation (they predate the module layout). |
@@ -164,6 +164,6 @@ Sprite positions and sizes are in percentages, so the sheets can be resized with
 ## Development Workflow
 
 - **Edit locally** and upload to BGA Studio by SFTP. There is no build step; BGA minifies in production.
-- **Test** on a Studio table. The Studio debug toolbar can save/load positions and play moves with the zombie code.
+- **Test** on a Studio table. The Studio debug toolbar can save/load positions and play moves with the zombie code. Its bug icon runs `debug_giveCard(cardType)`, which puts any Jack card (by its `material.inc.php` id) into your hand.
 - **Deleted files** (for example `img/cards.jpg`) must also be deleted on the server.
 - Check PHP syntax with `php -l` (PHP 8.4) before uploading.

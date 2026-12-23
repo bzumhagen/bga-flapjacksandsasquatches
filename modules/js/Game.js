@@ -344,6 +344,7 @@ export class Game {
             plus_minus: 200,
             help: 300,
             action: 400,
+            contest: 450,
             sasquatch: 500,
             reaction: 600,
           };
@@ -543,6 +544,7 @@ export class Game {
       action: _("Action"),
       sasquatch: _("Sasquatch"),
       reaction: _("Reaction"),
+      contest: _("Contest"),
     };
     return (
       '<div class="fj_tooltip">' +
@@ -836,7 +838,7 @@ export class Game {
       _("${player_name}'s chopping roll").replace("${player_name}", rollerName) +
       "</h3>";
     html += '<div id="fj_chop_dice_stock" class="fj_dice_row"></div>';
-    html += '<div id="fj_apprentice_dice_stock" class="fj_apprentice_row"></div>';
+    html += '<div id="fj_apprentice_dice_stock"></div>';
     if (args.total_dice > 0) {
       html +=
         '<div class="fj_roll_summary">' +
@@ -876,23 +878,37 @@ export class Game {
     }
   }
 
-  async showApprenticeRoll(args) {
-    var row = $("fj_apprentice_dice_stock");
-    if (!row) return;
+  /**
+   * Separate helper dice (Apprentice: 1 die, Babe: 2 dice), each on its own
+   * line under the chopping roll. firstId keeps die ids unique per helper.
+   */
+  async showHelperRoll(faces, labelText, firstId) {
+    var area = $("fj_apprentice_dice_stock");
+    if (!area) return;
 
-    var apprenticeData = [{ id: 100, face: args.die_result }];
-    this.apprenticeDiceStock = new BgaDice.LineStock(
-      this.apprenticeDiceManager,
-      row,
-    );
-    await this.apprenticeDiceStock.addDice(apprenticeData);
-    await this.apprenticeDiceStock.rollDice(apprenticeData);
+    var row = document.createElement("div");
+    row.className = "fj_apprentice_row";
+    var diceEl = document.createElement("div");
+    row.appendChild(diceEl);
+    area.appendChild(row);
+
+    var diceData = faces.map((face, i) => ({ id: firstId + i, face: face }));
+    var stock = new BgaDice.LineStock(this.apprenticeDiceManager, diceEl);
+    await stock.addDice(diceData);
+    await stock.rollDice(diceData);
 
     var label = document.createElement("span");
     label.className = "fj_apprentice_label";
-    label.textContent =
-      _("Apprentice") + ": " + (args.is_chop ? _("Chop!") : _("No chop"));
+    label.textContent = labelText;
     row.appendChild(label);
+  }
+
+  async showApprenticeRoll(args) {
+    await this.showHelperRoll(
+      [args.die_result],
+      _("Apprentice") + ": " + (args.is_chop ? _("Chop!") : _("No chop")),
+      100,
+    );
   }
 
   onLeavingState(stateName) {
@@ -1034,6 +1050,9 @@ export class Game {
             (args.total_dice === 1 ? _("die") : _("dice"));
           if (args.has_apprentice) {
             diceText += " + " + _("Apprentice");
+          }
+          if (args.has_babe) {
+            diceText += " + " + _("Babe");
           }
           diceText += ")";
           this.bga.statusBar.addActionButton(
@@ -1501,6 +1520,65 @@ export class Game {
     }
   }
 
+  /** Babe's two separate dice. */
+  async notif_helperRoll(args) {
+    var def = this.gamedatas.jackCards[args.card_type_arg];
+    await this.showHelperRoll(
+      args.dice_results || [],
+      (def ? _(def.name) : "") +
+        ": " +
+        _("Chops: ${chops}").replace("${chops}", args.chops || 0),
+      200,
+    );
+    if (args.chops > 0) {
+      await this.updateChopProgress(args.player_id, args.new_chop_count);
+    }
+  }
+
+  /** Babe Biscuit: Babe comes back from the discard pile. */
+  async notif_helpFromDiscard(args) {
+    var card = { id: args.card_id, card_type_arg: args.card_type_arg };
+    await this.inPlayStocks[args.player_id].addCard(card, {
+      fromElement: $("fj_discard_pile"),
+    });
+  }
+
+  /** Beavers: one player's tree in play is discarded. */
+  notif_treeDiscarded(args) {
+    this.treeStocks[args.player_id].removeAll();
+    this.chopTokenStocks[args.player_id].removeAll();
+    this.updatePanelTree(args.player_id);
+  }
+
+  /** Sasquatch Rampage: a player's whole hand goes to the discard pile. */
+  async notif_handDiscarded(args) {
+    this.setHandCount(args.player_id, 0);
+    if (args.player_id != this.bga.players.getCurrentPlayerId()) return;
+    var cards = this.playerHand.getCards();
+    for (var i = 0; i < cards.length; i++) {
+      await this.discardPile.addCard(cards[i], { fromStock: this.playerHand });
+    }
+  }
+
+  /** Private: the new hand drawn after a Sasquatch Rampage. */
+  async notif_cardsDrawn(args) {
+    if (!this.playerHand) return;
+    for (var i = 0; i < (args.cards || []).length; i++) {
+      var c = args.cards[i];
+      await this.playerHand.addCard(
+        { id: c.id, card_type_arg: c.type_arg },
+        { fromStock: this.jackDeck },
+      );
+    }
+  }
+
+  notif_cardsDrawnPublic(args) {
+    this.addHandCount(args.player_id, args.count);
+  }
+
+  notif_caughtStealing(args) {
+  }
+
   async notif_modifierRemoved(args) {
     var card = { id: args.card_id, card_type_arg: args.card_type_arg };
     var stock = this.inPlayStocks[args.player_id];
@@ -1548,6 +1626,12 @@ export class Game {
           args.dice_faces = String(args.dice_faces)
             .split(" ")
             .map((f) => '<span class="fj_log_die fj_log_chop_' + f + '"></span>')
+            .join("");
+        }
+        if (/^[1-6]( [1-6])*$/.test(String(args.helper_faces || ""))) {
+          args.helper_faces = String(args.helper_faces)
+            .split(" ")
+            .map((f) => '<span class="fj_log_die fj_log_apprentice_' + f + '"></span>')
             .join("");
         }
         if (log.indexOf("${die_result}") !== -1 &&

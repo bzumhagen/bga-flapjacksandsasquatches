@@ -17,6 +17,7 @@
 
 namespace Bga\Games\flapjacksandsasquatches;
 
+use Bga\GameFramework\Actions\Debug;
 use Bga\GameFramework\UserException;
 use Bga\GameFramework\VisibleSystemException;
 use Bga\Games\flapjacksandsasquatches\States\CheckReaction;
@@ -41,6 +42,7 @@ class Game extends \Bga\GameFramework\Table
     public const ST_END_GAME = 99;
 
     // Card definition ids used by specific rules (see material.inc.php)
+    public const CARD_APPRENTICE = 3;
     public const CARD_PAUL_BUNYAN = 5;
     public const CARD_STEAL_EQUIPMENT = 6;
     public const CARD_THAT_DARN_SASQUATCH = 7;
@@ -53,6 +55,19 @@ class Game extends \Bga\GameFramework\Table
     public const CARD_FOREST_FIRE = 24;
     public const CARD_LONG_SAW = 25;
     public const CARD_SASQUATCH_SIGHTING = 27;
+    // Side of Bacon expansion
+    public const CARD_BABE = 31;
+    public const CARD_BEAVERS = 32;
+    public const CARD_BABE_BISCUIT = 33;
+    public const CARD_SASQUATCH_RAMPAGE = 34;
+    public const CARD_NORTHERN_JUSTICE = 35;
+
+    /** Expansion cards whose effects are not written yet: kept out of the deck. */
+    private const UNIMPLEMENTED_CARDS = [36, 37, 38, 39, 40];
+
+    // Table options (gameoptions.json)
+    public const OPTION_EXPANSION = 100;
+    public const EXPANSION_SIDE_OF_BACON = 2;
 
     // Global (bga->globals) keys
     private const G_PENDING_CARD = "pending_card_id";
@@ -62,6 +77,7 @@ class Game extends \Bga\GameFramework\Table
     private const G_SWITCH_TARGET_TREE = "switch_tags_target_tree";
     private const G_CHOSEN_CARD = "chosen_card_id";
     private const G_FIRST_PLAYER = "first_player_id";
+    private const G_REACTION_CARD = "reaction_card_type";
 
     public array $jack_cards;
     public array $tree_cards;
@@ -301,7 +317,11 @@ class Game extends \Bga\GameFramework\Table
         $deck_cards = [];
 
         foreach ($this->jack_cards as $card_def) {
-            if (isset($card_def["qty"]) && $card_def["qty"] > 0) {
+            if (
+                isset($card_def["qty"]) &&
+                $card_def["qty"] > 0 &&
+                $this->isCardInGame($card_def)
+            ) {
                 $deck_cards[] = [
                     "type" => "jack",
                     "type_arg" => $card_def["id"],
@@ -327,6 +347,38 @@ class Game extends \Bga\GameFramework\Table
 
         $this->cards->shuffle("deck"); // Jack Deck
         $this->cards->shuffle("treedeck"); // Tree Deck
+    }
+
+    /** Whether the Side of Bacon expansion is played at this table. */
+    public function isExpansionOn(): bool
+    {
+        return (int) ($this->bga->tableOptions->get(self::OPTION_EXPANSION) ?? 1) ===
+            self::EXPANSION_SIDE_OF_BACON;
+    }
+
+    /** Whether a Jack card is dealt into this table's deck. */
+    public function isCardInGame(array $card_def): bool
+    {
+        if (in_array($card_def["id"], self::UNIMPLEMENTED_CARDS)) {
+            return false;
+        }
+        return ($card_def["expansion"] ?? null) !== "bacon" ||
+            $this->isExpansionOn();
+    }
+
+    /**
+     * Reaction cards that can block this card at this table: an expansion
+     * reaction (Northern Justice) only counts when the expansion is on, so
+     * base games never open a reaction window for a steal.
+     */
+    public function getBlockers(array $card_def): array
+    {
+        return array_values(
+            array_filter(
+                $card_def["blockable_by"] ?? [],
+                fn($id) => $this->isCardInGame($this->jack_cards[$id]),
+            ),
+        );
     }
 
     function getCardDefinitionForCardId($card_id)
@@ -541,8 +593,37 @@ class Game extends \Bga\GameFramework\Table
         if (!$has_tree) {
             $this->drawTreeCard($player_id);
         }
+        if (
+            (int) $this->getUniqueValueFromDB(
+                "SELECT player_redraw_hand FROM player WHERE player_id = $player_id",
+            )
+        ) {
+            $this->drawNewHand($player_id);
+        }
         $this->drawJackCard($player_id);
         $this->notifyDeckCounts();
+    }
+
+    /** Sasquatch Rampage: a new starting hand, before the usual draw. */
+    private function drawNewHand(int $player_id): void
+    {
+        $this->DbQuery(
+            "UPDATE player SET player_redraw_hand = 0 WHERE player_id = $player_id",
+        );
+        $cards = $this->cards->pickCards(
+            $this->game_constants["starting_hand_size"],
+            "deck",
+            $player_id,
+        );
+        $this->bga->notify->player($player_id, "cardsDrawn", "", [
+            "player_id" => $player_id,
+            "cards" => array_values($cards),
+        ]);
+        $this->bga->notify->all(
+            "cardsDrawnPublic",
+            clienttranslate('${player_name} draws a new hand of ${count} cards'),
+            ["player_id" => $player_id, "count" => count($cards)],
+        );
     }
 
     private function drawTreeCard(int $player_id): void
@@ -631,6 +712,17 @@ class Game extends \Bga\GameFramework\Table
             throw new UserException(
                 clienttranslate(
                     "Reaction cards can only be played in response to another player's card",
+                ),
+            );
+        }
+
+        if (
+            $card_def["id"] == self::CARD_BABE_BISCUIT &&
+            $this->findBabeToLure($player_id) === null
+        ) {
+            throw new UserException(
+                clienttranslate(
+                    "Babe is not with an opponent or on the discard pile",
                 ),
             );
         }
@@ -857,7 +949,18 @@ class Game extends \Bga\GameFramework\Table
             if (
                 $card_def["id"] == self::CARD_LURE_HELP &&
                 !$this->getObjectFromDB(
-                    "SELECT help_id FROM player_help WHERE player_id = $pid LIMIT 1",
+                    "SELECT help_id FROM player_help
+                     WHERE player_id = $pid AND help_type <> 'babe' LIMIT 1",
+                )
+            ) {
+                continue;
+            }
+
+            // Beavers: target must have a tree in play
+            if (
+                $card_def["id"] == self::CARD_BEAVERS &&
+                !$this->getObjectFromDB(
+                    "SELECT tree_id FROM active_tree WHERE player_id = $pid",
                 )
             ) {
                 continue;
@@ -1012,9 +1115,8 @@ class Game extends \Bga\GameFramework\Table
      */
     public function getReactors(): array
     {
-        $card_def = $this->getPendingCardDef();
-        $blockable_by = $card_def["blockable_by"] ?? null;
-        if ($blockable_by === null) {
+        $blockable_by = $this->getBlockers($this->getPendingCardDef());
+        if (!$blockable_by) {
             return [];
         }
 
@@ -1046,8 +1148,7 @@ class Game extends \Bga\GameFramework\Table
     {
         $this->bga->globals->set(self::G_REACTION_PLAYED, false);
 
-        $card_def = $this->getPendingCardDef();
-        if (empty($card_def["blockable_by"])) {
+        if (!$this->getBlockers($this->getPendingCardDef())) {
             return $this->getPostReactionState();
         }
         // Real time: every opponent gets the window (see ReactionWindow), so
@@ -1073,7 +1174,7 @@ class Game extends \Bga\GameFramework\Table
     /** Ids of the cards in a player's hand that can block the pending card. */
     public function getReactionCardIds(int $player_id): array
     {
-        $blockable_by = $this->getPendingCardDef()["blockable_by"] ?? [];
+        $blockable_by = $this->getBlockers($this->getPendingCardDef());
         $ids = [];
         foreach ($this->cards->getCardsInLocation("hand", $player_id) as $card) {
             if (
@@ -1141,7 +1242,7 @@ class Game extends \Bga\GameFramework\Table
         }
 
         $pending_def = $this->getPendingCardDef();
-        if (!in_array($card_def["id"], $pending_def["blockable_by"] ?? [])) {
+        if (!in_array($card_def["id"], $this->getBlockers($pending_def))) {
             throw new UserException(
                 clienttranslate("This reaction cannot block that card"),
             );
@@ -1149,6 +1250,7 @@ class Game extends \Bga\GameFramework\Table
 
         $this->toDiscardPile($card_id);
         $this->bga->globals->set(self::G_REACTION_PLAYED, true);
+        $this->bga->globals->set(self::G_REACTION_CARD, $card_def["id"]);
         $this->bga->playerStats->inc("reaction_cards_played", 1, $player_id);
 
         $this->bga->notify->all(
@@ -1231,6 +1333,20 @@ class Game extends \Bga\GameFramework\Table
                 "card_type_arg" => $card_def["id"],
             ],
         );
+
+        // Northern Justice: the player caught stealing loses this turn's roll
+        $reaction_card = (int) $this->bga->globals->get(self::G_REACTION_CARD, 0);
+        $this->bga->globals->delete(self::G_REACTION_CARD);
+        if ($reaction_card === self::CARD_NORTHERN_JUSTICE) {
+            $this->bga->notify->all(
+                "caughtStealing",
+                clienttranslate(
+                    '${player_name} is caught stealing and loses their chopping roll this turn',
+                ),
+                ["player_id" => $active_player_id],
+            );
+            return CheckTreeComplete::class;
+        }
 
         return PreChoppingRoll::class;
     }
@@ -1572,6 +1688,14 @@ class Game extends \Bga\GameFramework\Table
                 $this->resolveTreeHugger($card_id, $target_id);
                 break;
 
+            case self::CARD_BEAVERS:
+                $this->resolveBeavers($card_id, $target_id);
+                break;
+
+            case self::CARD_BABE_BISCUIT:
+                $this->resolveBabeBiscuit($card_id, $player_id);
+                break;
+
             default:
                 $this->toDiscardPile($card_id);
                 break;
@@ -1700,6 +1824,152 @@ class Game extends \Bga\GameFramework\Table
     /**
      * Forest Fire: all active trees are destroyed (no points scored).
      */
+    /**
+     * Beavers: the target's tree in play is discarded, with its chop tokens.
+     */
+    function resolveBeavers($card_id, $target_id)
+    {
+        $this->toDiscardPile($card_id);
+
+        $tree = $this->getObjectFromDB(
+            "SELECT tree_id, card_id FROM active_tree WHERE player_id = $target_id",
+        );
+        if (!$tree) {
+            return;
+        }
+        $this->DbQuery("DELETE FROM active_tree WHERE tree_id = " . $tree["tree_id"]);
+        $this->toTreeDiscard($tree["card_id"]);
+        $this->DbQuery(
+            "UPDATE player SET player_current_tree_id = NULL WHERE player_id = $target_id",
+        );
+
+        $tree_def = $this->getCardDefinitionForCardId($tree["card_id"]);
+        $this->bga->notify->all(
+            "treeDiscarded",
+            clienttranslate('Beavers fell ${player_name}\'s ${tree_name}!'),
+            [
+                "player_id" => $target_id,
+                "tree_name" => $tree_def["name"],
+                "i18n" => ["tree_name"],
+            ],
+        );
+    }
+
+    /**
+     * Where Babe can be lured from by this player: ["from" => "player",
+     * "help" => row] for an opponent's Babe, ["from" => "discard",
+     * "card_id" => id] for the discard pile, or null.
+     */
+    private function findBabeToLure(int $player_id): ?array
+    {
+        $help = $this->getObjectFromDB(
+            "SELECT help_id, player_id, card_id, help_type FROM player_help
+             WHERE help_type = 'babe' LIMIT 1",
+        );
+        if ($help) {
+            return (int) $help["player_id"] === $player_id
+                ? null
+                : ["from" => "player", "help" => $help];
+        }
+        $in_discard = $this->cards->getCardsOfTypeInLocation(
+            "jack",
+            self::CARD_BABE,
+            "discard",
+        );
+        if ($in_discard) {
+            return ["from" => "discard", "card_id" => (int) array_key_first($in_discard)];
+        }
+        return null;
+    }
+
+    /**
+     * Babe Biscuit: take Babe from the opponent who has it, or from the
+     * discard pile.
+     */
+    function resolveBabeBiscuit($card_id, $player_id)
+    {
+        $babe = $this->findBabeToLure($player_id);
+        $this->toDiscardPile($card_id);
+        if ($babe === null) {
+            return;
+        }
+
+        if ($babe["from"] === "player") {
+            $help = $babe["help"];
+            $from_id = (int) $help["player_id"];
+            $babe_card_id = (int) $help["card_id"];
+            $this->DbQuery("DELETE FROM player_help WHERE help_id = " . $help["help_id"]);
+        } else {
+            $from_id = 0;
+            $babe_card_id = $babe["card_id"];
+        }
+
+        $this->DbQuery(
+            "INSERT INTO player_help (player_id, card_id, help_type)
+             VALUES ($player_id, $babe_card_id, 'babe')",
+        );
+        $this->cards->moveCard($babe_card_id, "help", $player_id);
+
+        $args = [
+            "player_id" => $player_id,
+            "card_name" => $this->jack_cards[self::CARD_BABE]["name"],
+            "i18n" => ["card_name"],
+            "card_id" => $babe_card_id,
+            "card_type_arg" => self::CARD_BABE,
+            "replaced_card_id" => null,
+        ];
+        if ($from_id) {
+            $args["target_id"] = $from_id;
+            $this->bga->notify->all(
+                "helpStolen",
+                clienttranslate('${player_name} lures ${card_name} from ${target_name}'),
+                $args,
+            );
+        } else {
+            $this->bga->notify->all(
+                "helpFromDiscard",
+                clienttranslate('${player_name} lures ${card_name} from the discard pile'),
+                $args,
+            );
+        }
+    }
+
+    /**
+     * Sasquatch Rampage: every player discards their hand, and draws a new
+     * hand at the beginning of their next turn (see startTurn).
+     */
+    function resolveSasquatchRampage($card_id)
+    {
+        $this->toDiscardPile($card_id);
+
+        foreach (array_keys($this->loadPlayersBasicInfos()) as $pid) {
+            $pid = (int) $pid;
+            $hand = $this->cards->getCardsInLocation("hand", $pid);
+            foreach ($hand as $card) {
+                $this->toDiscardPile($card["id"]);
+            }
+            $this->bga->notify->all(
+                "handDiscarded",
+                clienttranslate('${player_name} discards their hand (${count} cards)'),
+                [
+                    "player_id" => $pid,
+                    "count" => count($hand),
+                    // The cards are face up on the discard pile from now on
+                    "cards" => array_values(
+                        array_map(
+                            fn($c) => [
+                                "id" => (int) $c["id"],
+                                "type_arg" => (int) $c["type_arg"],
+                            ],
+                            $hand,
+                        ),
+                    ),
+                ],
+            );
+        }
+        $this->DbQuery("UPDATE player SET player_redraw_hand = 1");
+    }
+
     function resolveForestFire($card_id)
     {
         $this->toDiscardPile($card_id);
@@ -1772,13 +2042,14 @@ class Game extends \Bga\GameFramework\Table
     public function getCardsToTake(): array
     {
         $target_id = $this->getPendingTargetId();
-        $table = $this->getPendingCardDef()["id"] == self::CARD_LURE_HELP
-            ? "player_help"
-            : "player_equipment";
+        $lure = $this->getPendingCardDef()["id"] == self::CARD_LURE_HELP;
+        $table = $lure ? "player_help" : "player_equipment";
+        // Lure Help cannot take Babe: only Babe Biscuit lures Babe
+        $no_babe = $lure ? "AND t.help_type <> 'babe'" : "";
         $rows = $this->getObjectListFromDB(
             "SELECT t.card_id, c.card_type_arg FROM $table t
              JOIN card c ON t.card_id = c.card_id
-             WHERE t.player_id = $target_id",
+             WHERE t.player_id = $target_id $no_babe",
         );
         return array_map(
             fn($row) => [
@@ -1891,7 +2162,7 @@ class Game extends \Bga\GameFramework\Table
         $help = $this->takeChosenCard(
             $this->getObjectListFromDB(
                 "SELECT help_id, card_id, help_type FROM player_help
-                 WHERE player_id = $target_id",
+                 WHERE player_id = $target_id AND help_type <> 'babe'",
             ),
         );
         if ($help === false) {
@@ -2070,6 +2341,10 @@ class Game extends \Bga\GameFramework\Table
             case self::CARD_SASQUATCH_SIGHTING:
                 $this->toDiscardPile($card_id);
                 return SasquatchSighting::class;
+
+            case self::CARD_SASQUATCH_RAMPAGE:
+                $this->resolveSasquatchRampage($card_id);
+                return null;
 
             default:
                 $this->toDiscardPile($card_id);
@@ -2357,15 +2632,11 @@ class Game extends \Bga\GameFramework\Table
         $has_tree = $this->getObjectFromDB(
             "SELECT tree_id FROM active_tree WHERE player_id = $player_id",
         );
-        $has_apprentice =
-            $this->getObjectFromDB(
-                "SELECT help_id FROM player_help
-                 WHERE player_id = $player_id AND help_type = 'apprentice'",
-            ) !== null;
+        $has_helper = count($this->getHelpers($player_id)) > 0;
 
         if (
             $has_tree &&
-            ($this->playerHasChoppingTool($player_id) || $has_apprentice)
+            ($this->playerHasChoppingTool($player_id) || $has_helper)
         ) {
             return ChoppingRoll::class;
         }
@@ -2403,13 +2674,39 @@ class Game extends \Bga\GameFramework\Table
         return $axe !== null;
     }
 
+    /**
+     * Help cards that roll their own separate dice (Apprentice: 1, Babe: 2),
+     * as [card def id => number of dice], in play order.
+     */
+    public function getHelpers(int $player_id): array
+    {
+        $helpers = [];
+        foreach (
+            $this->getObjectListFromDB(
+                "SELECT c.card_type_arg FROM player_help ph
+                 JOIN card c ON ph.card_id = c.card_id
+                 WHERE ph.player_id = $player_id ORDER BY ph.help_id",
+            )
+            as $row
+        ) {
+            $def = $this->jack_cards[(int) $row["card_type_arg"]];
+            if (!empty($def["helper_dice"])) {
+                $helpers[$def["id"]] = $def["helper_dice"];
+            }
+        }
+        return $helpers;
+    }
+
     public function argChoppingRoll(): array
     {
-        $info = $this->getChoppingRollInfo((int) $this->getActivePlayerId());
+        $player_id = (int) $this->getActivePlayerId();
+        $info = $this->getChoppingRollInfo($player_id);
+        $helpers = $this->getHelpers($player_id);
         return [
             "total_dice" => $info["total_dice"],
             "using_long_saw" => $info["using_long_saw"],
-            "has_apprentice" => $info["apprentice"] !== null,
+            "has_apprentice" => isset($helpers[self::CARD_APPRENTICE]),
+            "has_babe" => isset($helpers[self::CARD_BABE]),
             "tool_name" => $info["tool_name"],
             "i18n" => ["tool_name"],
         ];
@@ -2444,9 +2741,9 @@ class Game extends \Bga\GameFramework\Table
                 $base_dice += $axe_def["modifier"];
             }
         } else {
-            // Apprentice only, no main dice
+            // Apprentice / Babe only, no main dice
             $base_dice = 0;
-            $tool_name = clienttranslate("Apprentice");
+            $tool_name = "";
         }
 
         // No modifiers unless you have at least one base die
@@ -2459,15 +2756,9 @@ class Game extends \Bga\GameFramework\Table
             );
         }
 
-        $apprentice = $this->getObjectFromDB(
-            "SELECT help_id FROM player_help
-             WHERE player_id = $player_id AND help_type = 'apprentice'",
-        );
-
         return [
             "total_dice" => max(0, $base_dice + $modifier_sum),
             "using_long_saw" => $using_long_saw,
-            "apprentice" => $apprentice,
             "tool_name" => $tool_name,
             "long_saw" => $long_saw,
             "axe" => $axe,
@@ -2475,7 +2766,7 @@ class Game extends \Bga\GameFramework\Table
     }
 
     /**
-     * Roll the chopping dice (+ Apprentice die) for the player and apply the
+     * Roll the chopping dice (+ Apprentice / Babe dice) for the player and apply the
      * results. Returns the next state.
      */
     public function performChoppingRoll(int $player_id): string
@@ -2485,7 +2776,6 @@ class Game extends \Bga\GameFramework\Table
         $using_long_saw = $info["using_long_saw"];
         $long_saw = $info["long_saw"];
         $axe = $info["axe"];
-        $apprentice = $info["apprentice"];
         $did_chopping_roll = false;
         $axe_def = $axe ? $this->jack_cards[intval($axe["card_type_arg"])] : null;
 
@@ -2558,17 +2848,23 @@ class Game extends \Bga\GameFramework\Table
             $this->bga->playerStats->inc("chops_rolled", $chops, $player_id);
         }
 
-        // Apprentice roll (separate from main roll)
-        $apprentice_die = null;
-        $apprentice_chop = 0;
-        if ($apprentice) {
-            $apprentice_die = bga_rand(1, 6);
-            $apprentice_chop = $apprentice_die >= 4 ? 1 : 0;
-
-            if ($apprentice_chop && $tree) {
-                $this->bga->playerStats->inc("chops_rolled", 1, $player_id);
+        // Apprentice / Babe dice: rolled separately, a 4-6 is a chop, and they
+        // never count towards a break. Plus/minus cards do not apply to them.
+        $helper_rolls = [];
+        foreach ($this->getHelpers($player_id) as $helper_id => $nb_dice) {
+            $faces = [];
+            $helper_chops = 0;
+            for ($i = 0; $i < $nb_dice; $i++) {
+                $die = bga_rand(1, 6);
+                $faces[] = $die;
+                if ($die >= 4) {
+                    $helper_chops++;
+                }
+            }
+            if ($helper_chops > 0 && $tree) {
+                $this->bga->playerStats->inc("chops_rolled", $helper_chops, $player_id);
                 $new_chop_count = min(
-                    $new_chop_count + 1,
+                    $new_chop_count + $helper_chops,
                     intval($tree["chops_required"]),
                 );
                 $this->DbQuery(
@@ -2576,6 +2872,7 @@ class Game extends \Bga\GameFramework\Table
                         $tree["tree_id"],
                 );
             }
+            $helper_rolls[] = [$helper_id, $faces, $helper_chops, $new_chop_count];
         }
 
         // With no dice (only an Apprentice, or penalties down to 0) there is
@@ -2603,23 +2900,43 @@ class Game extends \Bga\GameFramework\Table
             ],
         );
 
-        if ($apprentice_die !== null) {
-            $this->bga->notify->all(
-                "apprenticeRoll",
-                clienttranslate(
-                    '${player_name}\'s Apprentice rolls ${die_result}: ${result_text}',
-                ),
-                [
-                    "player_id" => $player_id,
-                    "die_result" => $apprentice_die,
-                    "is_chop" => $apprentice_chop,
-                    "result_text" => $apprentice_chop
-                        ? clienttranslate("a chop!")
-                        : clienttranslate("no chop"),
-                    "i18n" => ["result_text"],
-                    "new_chop_count" => $new_chop_count,
-                ],
-            );
+        foreach ($helper_rolls as [$helper_id, $faces, $helper_chops, $chop_count]) {
+            if ($helper_id === self::CARD_APPRENTICE) {
+                $this->bga->notify->all(
+                    "apprenticeRoll",
+                    clienttranslate(
+                        '${player_name}\'s Apprentice rolls ${die_result}: ${result_text}',
+                    ),
+                    [
+                        "player_id" => $player_id,
+                        "die_result" => $faces[0],
+                        "is_chop" => $helper_chops,
+                        "result_text" => $helper_chops
+                            ? clienttranslate("a chop!")
+                            : clienttranslate("no chop"),
+                        "i18n" => ["result_text"],
+                        "new_chop_count" => $chop_count,
+                    ],
+                );
+            } else {
+                $this->bga->notify->all(
+                    "helperRoll",
+                    clienttranslate(
+                        '${player_name}\'s ${card_name} rolls ${helper_faces} (Chops: ${chops})',
+                    ),
+                    [
+                        "player_id" => $player_id,
+                        "card_name" => $this->jack_cards[$helper_id]["name"],
+                        "i18n" => ["card_name"],
+                        "card_type_arg" => $helper_id,
+                        // Plain-text fallback; the client draws the dice
+                        "helper_faces" => implode(" ", $faces),
+                        "dice_results" => $faces,
+                        "chops" => $helper_chops,
+                        "new_chop_count" => $chop_count,
+                    ],
+                );
+            }
         }
 
         if ($axe_broke) {
@@ -2868,6 +3185,39 @@ class Game extends \Bga\GameFramework\Table
                 ["player_id" => $next_player_id],
             );
         }
+    }
+
+    ///////////////////////////////////////////////////////////////////////////////////:
+    ////////// Studio debug functions (bug icon in the Studio debug toolbar)
+    //////////
+
+    /**
+     * Put a Jack card into your hand, by card id from material.inc.php
+     * (e.g. 31 = Babe). Takes a copy from the deck or discard pile, or makes
+     * one when there is none (an expansion card at a base game table).
+     */
+    #[Debug(reload: true)]
+    public function debug_giveCard(int $cardType)
+    {
+        if (!isset($this->jack_cards[$cardType])) {
+            throw new UserException("No Jack card with id $cardType");
+        }
+        $player_id = (int) $this->getCurrentPlayerId();
+        $card_id = $this->getUniqueValueFromDB(
+            "SELECT card_id FROM card WHERE card_type = 'jack'
+             AND card_type_arg = $cardType AND card_location IN ('deck', 'discard')
+             LIMIT 1",
+        );
+        if ($card_id) {
+            $this->cards->moveCard((int) $card_id, "hand", $player_id);
+        } else {
+            $this->cards->createCards(
+                [["type" => "jack", "type_arg" => $cardType, "nbr" => 1]],
+                "hand",
+                $player_id,
+            );
+        }
+        $this->notifyDeckCounts();
     }
 
     ///////////////////////////////////////////////////////////////////////////////////:

@@ -17,7 +17,8 @@
  * This file is loaded in your game logic class constructor, ie these variables
  * are available everywhere in your game logic code.
  *
- * Card counts: 135 cards (100 red + 35 trees), the base game without Side of Bacon.
+ * Card counts: 135 cards (100 red + 35 trees) in the base game, plus 25 red cards
+ * (ids 29-40) with the Side of Bacon expansion.
  * Source: the printer's card files (one page per physical card).
  */
 
@@ -53,6 +54,7 @@ $this->jack_cards = [
         "tooltip" => clienttranslate(
             "Roll one separate die in addition to your chopping roll each turn.",
         ),
+        "helper_dice" => 1,
         "qty" => 4,
         "sprite_position" => 4, // Row 0, Col 4
         "targeted" => "self",
@@ -88,6 +90,7 @@ $this->jack_cards = [
             "Take one equipment card in play from any player.",
         ),
         "qty" => 3,
+        "blockable_by" => [35],
         "sprite_position" => 10, // Row 1, Col 1
         "targeted" => "others",
     ],
@@ -237,6 +240,7 @@ $this->jack_cards = [
             "Take one axe card in play from any player.",
         ),
         "qty" => 3,
+        "blockable_by" => [35],
         "sprite_position" => 30, // Row 3, Col 3
         "targeted" => "others",
     ],
@@ -341,6 +345,158 @@ $this->jack_cards = [
         "qty" => 4,
         "sprite_position" => 42, // Row 4, Col 6
         "targeted" => "self",
+    ],
+
+    // Side of Bacon expansion (table option 100). Only dealt into the deck
+    // when the option is on; see Game::isCardInGame().
+    29 => [
+        "id" => 29,
+        "type" => "equipment",
+        "subtype" => "axe",
+        "name" => clienttranslate("Double Bladed Axe"),
+        "tooltip" => clienttranslate("Add one die to your chopping roll."),
+        "modifier" => 1,
+        "qty" => 1,
+        "sprite_position" => 6, // Row 0, Col 6
+        "targeted" => "self",
+        "expansion" => "bacon",
+    ],
+    30 => [
+        "id" => 30,
+        "type" => "plus_minus",
+        "name" => clienttranslate("Side of Bacon"),
+        "tooltip" => clienttranslate(
+            "Add one die to your next chopping roll (can be played with Flapjacks or Shortstack).",
+        ),
+        "modifier" => 1,
+        "persistent" => false,
+        "qty" => 3,
+        "sprite_position" => 7, // Row 0, Col 7
+        "targeted" => "self",
+        "expansion" => "bacon",
+    ],
+    31 => [
+        "id" => 31,
+        "type" => "help",
+        "name" => clienttranslate("Babe"),
+        "tooltip" => clienttranslate(
+            "Roll two separate dice in addition to your chopping roll each turn.",
+        ),
+        "helper_dice" => 2,
+        "qty" => 1,
+        "sprite_position" => 16, // Row 1, Col 7
+        "targeted" => "self",
+        "expansion" => "bacon",
+    ],
+    32 => [
+        "id" => 32,
+        "type" => "action",
+        "name" => clienttranslate("Beavers"),
+        "tooltip" => clienttranslate(
+            "Discard any one player's tree currently in play.",
+        ),
+        "qty" => 2,
+        "sprite_position" => 2, // Row 0, Col 2
+        "targeted" => "any",
+        "expansion" => "bacon",
+    ],
+    33 => [
+        "id" => 33,
+        "type" => "action",
+        "name" => clienttranslate("Babe Biscuit"),
+        "tooltip" => clienttranslate(
+            "Lure Babe from an opponent or the discard pile.",
+        ),
+        "qty" => 4,
+        "sprite_position" => 15, // Row 1, Col 6
+        "targeted" => false,
+        "expansion" => "bacon",
+    ],
+    34 => [
+        "id" => 34,
+        "type" => "sasquatch",
+        "name" => clienttranslate("Sasquatch Rampage"),
+        "tooltip" => clienttranslate(
+            "All players discard their hands and draw a new hand at the beginning of their next turn.",
+        ),
+        "qty" => 2,
+        "sprite_position" => 3, // Row 0, Col 3
+        "blockable_by" => [22],
+        "targeted" => false,
+        "expansion" => "bacon",
+    ],
+    35 => [
+        "id" => 35,
+        "type" => "reaction",
+        "name" => clienttranslate("Northern Justice"),
+        "tooltip" => clienttranslate(
+            "Prevents Steal Axe and Steal Equipment immediately. The player caught stealing loses their chopping roll this turn.",
+        ),
+        "blocks" => ["steal_axe", "steal_equipment"],
+        "qty" => 2,
+        "sprite_position" => 43, // Row 4, Col 7
+        "targeted" => false,
+        "expansion" => "bacon",
+    ],
+    36 => [
+        "id" => 36,
+        "type" => "action",
+        "name" => clienttranslate("Give Me a Hand"),
+        "tooltip" => clienttranslate(
+            "Choose an opponent: on that player's next chopping roll, one die must be used to chop your tree.",
+        ),
+        "qty" => 2,
+        "sprite_position" => 24, // Row 2, Col 6
+        "targeted" => "others",
+        "expansion" => "bacon",
+    ],
+    37 => [
+        "id" => 37,
+        "type" => "contest",
+        "name" => clienttranslate("Log Rolling"),
+        "tooltip" => clienttranslate(
+            "Choose an opponent: both players roll one die. The lower roller loses their next turn.",
+        ),
+        "qty" => 2,
+        "sprite_position" => 12, // Row 1, Col 3
+        "targeted" => "others",
+        "expansion" => "bacon",
+    ],
+    38 => [
+        "id" => 38,
+        "type" => "contest",
+        "name" => clienttranslate("Axe Throw"),
+        "tooltip" => clienttranslate(
+            "Choose an opponent: both players roll one die. The higher roll gets +2 dice on their next chopping roll.",
+        ),
+        "qty" => 2,
+        "sprite_position" => 33, // Row 3, Col 6
+        "targeted" => "others",
+        "expansion" => "bacon",
+    ],
+    39 => [
+        "id" => 39,
+        "type" => "contest",
+        "name" => clienttranslate("Speed Climb"),
+        "tooltip" => clienttranslate(
+            "Choose an opponent: both players roll one die. The higher roll wins 2 victory points.",
+        ),
+        "qty" => 2,
+        "sprite_position" => 25, // Row 2, Col 7
+        "targeted" => "others",
+        "expansion" => "bacon",
+    ],
+    40 => [
+        "id" => 40,
+        "type" => "contest",
+        "name" => clienttranslate("Chainsaw Carving"),
+        "tooltip" => clienttranslate(
+            "Choose an opponent: both players roll one die. The higher roll wins this chainsaw, which becomes equipment.",
+        ),
+        "qty" => 2,
+        "sprite_position" => 34, // Row 3, Col 7
+        "targeted" => "others",
+        "expansion" => "bacon",
     ],
 ];
 

@@ -1,1 +1,19 @@
-[]
+{
+  "100": {
+    "name": "Expansion",
+    "level": "major",
+    "values": {
+      "1": {
+        "name": "Base game"
+      },
+      "2": {
+        "name": "Side of Bacon",
+        "description": "Adds the 25 Side of Bacon cards to the deck: contests, Babe, Beavers, Northern Justice and more.",
+        "tmdisplay": "Side of Bacon",
+        "nobeginner": true,
+        "alpha": true
+      }
+    },
+    "default": 1
+  }
+}

@@ -33,6 +33,8 @@ CREATE TABLE IF NOT EXISTS `card` (
 -- Player table extensions for game-specific data
 ALTER TABLE `player` ADD `player_skip_next_turn` TINYINT(1) UNSIGNED NOT NULL DEFAULT '0';
 ALTER TABLE `player` ADD `player_current_tree_id` INT(11) NULL DEFAULT NULL;
+-- Sasquatch Rampage (Side of Bacon): draw a new hand at the start of the next turn
+ALTER TABLE `player` ADD `player_redraw_hand` TINYINT(1) UNSIGNED NOT NULL DEFAULT '0';
 
 
 -- Player equipment tracking
