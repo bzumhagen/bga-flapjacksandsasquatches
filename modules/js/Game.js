@@ -313,11 +313,12 @@ export class Game {
             var defA = this.gamedatas.jackCards[a.card_type_arg];
             var defB = this.gamedatas.jackCards[b.card_type_arg];
             var typeWeights = { equipment: 1, help: 2, plus_minus: 3 };
-            // Contest prizes in play: the chainsaw is equipment, Axe Throw a +2
+            // Contest prizes in play: the chainsaw is equipment, Axe Throw a +2;
+            // an action waiting in play (Give Me a Hand) sits with the +/- cards
             var role = (def) =>
               def && def.type === "contest"
                 ? def.subtype ? "equipment" : "plus_minus"
-                : def && def.type;
+                : def && def.type === "action" ? "plus_minus" : def && def.type;
             var tA = typeWeights[role(defA)] || 0;
             var tB = typeWeights[role(defB)] || 0;
             if (tA !== tB) return tA - tB;
@@ -1689,6 +1690,11 @@ export class Game {
     );
   }
 
+  /** Give Me a Hand: one chop of the roll goes to another player's tree. */
+  async notif_chopGiven(args) {
+    await this.updateChopProgress(args.target_id, args.new_chop_count);
+  }
+
   /** Log Rolling: the loser skips their next turn. */
   notif_loseNextTurn(args) {
     this.setSkipTurnIndicator(args.player_id, true);
@@ -1736,7 +1742,7 @@ export class Game {
   bgaFormatText(log, args) {
     try {
       if (log && args) {
-        ["target_name", "active_name", "original_owner_name", "actplayer_name"]
+        ["target_name", "active_name", "original_owner_name", "actplayer_name", "source_name"]
           .forEach((key) => {
             if (typeof args[key] !== "string" || args[key].indexOf("<") !== -1) return;
             var player = Object.values(this.gamedatas.players).find(

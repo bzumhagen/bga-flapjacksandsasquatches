@@ -70,6 +70,8 @@ CREATE TABLE IF NOT EXISTS `player_modifiers` (
   `modifier_type` varchar(32) NOT NULL,
   `modifier_value` int(11) NOT NULL,
   `is_persistent` TINYINT(1) UNSIGNED NOT NULL DEFAULT '0',
+  -- Give Me a Hand (Side of Bacon): the player whose tree gets one chop
+  `source_player_id` int(11) NULL DEFAULT NULL,
   PRIMARY KEY (`modifier_id`),
   KEY `player_id` (`player_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8 AUTO_INCREMENT=1;

@@ -61,13 +61,11 @@ class Game extends \Bga\GameFramework\Table
     public const CARD_BABE_BISCUIT = 33;
     public const CARD_SASQUATCH_RAMPAGE = 34;
     public const CARD_NORTHERN_JUSTICE = 35;
+    public const CARD_GIVE_ME_A_HAND = 36;
     public const CARD_LOG_ROLLING = 37;
     public const CARD_AXE_THROW = 38;
     public const CARD_SPEED_CLIMB = 39;
     public const CARD_CHAINSAW_CARVING = 40;
-
-    /** Expansion cards whose effects are not written yet: kept out of the deck. */
-    private const UNIMPLEMENTED_CARDS = [36];
 
     // Table options (gameoptions.json)
     public const OPTION_EXPANSION = 100;
@@ -246,7 +244,7 @@ class Game extends \Bga\GameFramework\Table
         );
         $result["modifiers"] = $this->getObjectListFromDB(
             "SELECT pm.player_id, pm.card_id, pm.modifier_type, pm.modifier_value,
-                    pm.is_persistent, c.card_type_arg
+                    pm.is_persistent, pm.source_player_id, c.card_type_arg
              FROM player_modifiers pm
              JOIN card c ON pm.card_id = c.card_id",
         );
@@ -372,9 +370,6 @@ class Game extends \Bga\GameFramework\Table
     /** Whether a Jack card is dealt into this table's deck. */
     public function isCardInGame(array $card_def): bool
     {
-        if (in_array($card_def["id"], self::UNIMPLEMENTED_CARDS)) {
-            return false;
-        }
         return ($card_def["expansion"] ?? null) !== "bacon" ||
             $this->isExpansionOn();
     }
@@ -1718,6 +1713,10 @@ class Game extends \Bga\GameFramework\Table
                 $this->resolveBabeBiscuit($card_id, $player_id);
                 break;
 
+            case self::CARD_GIVE_ME_A_HAND:
+                $this->resolveGiveMeAHand($card_id, $target_id, $player_id);
+                break;
+
             default:
                 $this->toDiscardPile($card_id);
                 break;
@@ -2310,6 +2309,148 @@ class Game extends \Bga\GameFramework\Table
         );
 
         return null;
+    }
+
+    /**
+     * Give Me a Hand (Side of Bacon): the card waits in the target's play
+     * area; on their next chopping roll one chop goes to the player's tree
+     * (see giveChops). Like any card, one copy per player: a new one
+     * replaces the old.
+     */
+    function resolveGiveMeAHand($card_id, $target_id, $player_id): void
+    {
+        $same = $this->getObjectFromDB(
+            "SELECT pm.modifier_id, pm.card_id FROM player_modifiers pm
+             JOIN card c ON pm.card_id = c.card_id
+             WHERE pm.player_id = $target_id AND c.card_type = 'jack'
+             AND c.card_type_arg = " . self::CARD_GIVE_ME_A_HAND . " LIMIT 1",
+        );
+        if ($same) {
+            $this->DbQuery(
+                "DELETE FROM player_modifiers WHERE modifier_id = " .
+                    $same["modifier_id"],
+            );
+            $this->toDiscardPile($same["card_id"]);
+            $this->bga->notify->all(
+                "modifierRemoved",
+                clienttranslate(
+                    '${player_name}\'s old ${card_name} is replaced by the new one',
+                ),
+                [
+                    "player_id" => $target_id,
+                    "card_name" => $this->jack_cards[self::CARD_GIVE_ME_A_HAND]["name"],
+                    "i18n" => ["card_name"],
+                    "card_id" => $same["card_id"],
+                    "card_type_arg" => self::CARD_GIVE_ME_A_HAND,
+                ],
+            );
+        }
+
+        $this->DbQuery(
+            "INSERT INTO player_modifiers
+                (player_id, card_id, modifier_type, modifier_value, is_persistent, source_player_id)
+             VALUES ($target_id, $card_id, 'give_me_a_hand', 0, 0, $player_id)",
+        );
+        $this->cards->moveCard($card_id, "modifier", $target_id);
+
+        $this->bga->notify->all(
+            "modifierApplied",
+            clienttranslate(
+                '${player_name} must give ${source_name} one chop on their next chopping roll',
+            ),
+            [
+                "player_id" => $target_id,
+                "source_name" => $this->getPlayerNameById($player_id),
+                "card_id" => $card_id,
+                "card_type_arg" => self::CARD_GIVE_ME_A_HAND,
+                "modifier_value" => 0,
+                "is_persistent" => 0,
+            ],
+        );
+    }
+
+    /**
+     * Give Me a Hand: before the chops of a real chopping roll are applied,
+     * each Give Me a Hand on the roller takes one of them (while any are
+     * left) for its owner's tree in play. Lowers $chops to what is left for
+     * the roller and returns, per chop given, the card and the chopGiven
+     * notification args, to send after the roll itself (sendChopsGiven).
+     * Helper dice (Apprentice, Babe) never come here. A card that gave no
+     * chop (no chop rolled, or its owner has no tree) waits in play for the
+     * next roll, like a help card: cleanupNonPersistentModifiers skips it.
+     */
+    private function giveChops(int $player_id, int &$chops): array
+    {
+        $given = [];
+        $hands = $this->getObjectListFromDB(
+            "SELECT modifier_id, card_id, source_player_id FROM player_modifiers
+             WHERE player_id = $player_id AND source_player_id IS NOT NULL
+             ORDER BY modifier_id",
+        );
+        foreach ($hands as $hand) {
+            if ($chops <= 0) {
+                break;
+            }
+            $source_id = (int) $hand["source_player_id"];
+            $tree = $this->getObjectFromDB(
+                "SELECT tree_id, card_id, chop_count, chops_required
+                 FROM active_tree WHERE player_id = $source_id",
+            );
+            if (!$tree) {
+                continue; // no tree to chop: the chop stays with the roller
+            }
+            $chops--;
+            $new_count = min(
+                (int) $tree["chop_count"] + 1,
+                (int) $tree["chops_required"],
+            );
+            $this->DbQuery(
+                "UPDATE active_tree SET chop_count = $new_count
+                 WHERE tree_id = " . $tree["tree_id"],
+            );
+            $tree_def = $this->getCardDefinitionForCardId($tree["card_id"]);
+            $given[] = [
+                "modifier_id" => (int) $hand["modifier_id"],
+                "card_id" => (int) $hand["card_id"],
+                "player_id" => $player_id,
+                "target_id" => $source_id,
+                "target_name" => $this->getPlayerNameById($source_id),
+                "tree_name" => $tree_def["name"],
+                "i18n" => ["tree_name"],
+                "new_chop_count" => $new_count,
+            ];
+        }
+        return $given;
+    }
+
+    /** Give Me a Hand: log each chop given, then discard the cards used up. */
+    private function sendChopsGiven(array $chops_given): void
+    {
+        foreach ($chops_given as $args) {
+            $this->bga->notify->all(
+                "chopGiven",
+                clienttranslate(
+                    '${player_name} gives a hand: one chop goes to ${target_name}\'s ${tree_name}',
+                ),
+                $args,
+            );
+            $this->DbQuery(
+                "DELETE FROM player_modifiers WHERE modifier_id = " .
+                    $args["modifier_id"],
+            );
+            $this->toDiscardPile($args["card_id"]);
+            $this->bga->notify->all(
+                "modifierRemoved",
+                clienttranslate('${card_name} is discarded from ${player_name}'),
+                [
+                    "player_id" => $args["player_id"],
+                    "card_name" => $this->jack_cards[self::CARD_GIVE_ME_A_HAND]["name"],
+                    "i18n" => ["card_name"],
+                    "card_id" => $args["card_id"],
+                    "card_type_arg" => self::CARD_GIVE_ME_A_HAND,
+                ],
+            );
+        }
     }
 
     /**
@@ -2975,6 +3116,12 @@ class Game extends \Bga\GameFramework\Table
             }
         }
 
+        // Give Me a Hand: one chop of a real roll goes to another player's tree
+        $rolled_chops = $chops;
+        $chops_given = $did_chopping_roll
+            ? $this->giveChops($player_id, $chops)
+            : [];
+
         // Apply chops to active tree
         $tree = $this->getObjectFromDB(
             "SELECT tree_id, chop_count, chops_required FROM active_tree WHERE player_id = $player_id",
@@ -2992,8 +3139,8 @@ class Game extends \Bga\GameFramework\Table
                 );
             }
         }
-        if ($chops > 0) {
-            $this->bga->playerStats->inc("chops_rolled", $chops, $player_id);
+        if ($rolled_chops > 0) {
+            $this->bga->playerStats->inc("chops_rolled", $rolled_chops, $player_id);
         }
 
         // Apprentice / Babe dice: rolled separately, a 4-6 is a chop, and they
@@ -3037,7 +3184,7 @@ class Game extends \Bga\GameFramework\Table
                 "dice_results" => $dice_results,
                 // Plain-text fallback; the client draws the dice (bgaFormatText)
                 "dice_faces" => implode(" ", $dice_results),
-                "chops" => $chops,
+                "chops" => $rolled_chops, // as rolled; chopGiven reports any given away
                 "breaks" => $breaks,
                 "misses" => $misses,
                 "total_dice" => $total_dice,
@@ -3048,6 +3195,8 @@ class Game extends \Bga\GameFramework\Table
                 "long_saw_failed" => $long_saw_failed,
             ],
         );
+
+        $this->sendChopsGiven($chops_given);
 
         foreach ($helper_rolls as [$helper_id, $faces, $helper_chops, $chop_count]) {
             if ($helper_id === self::CARD_APPRENTICE) {
@@ -3195,7 +3344,8 @@ class Game extends \Bga\GameFramework\Table
     {
         $modifiers = $this->getObjectListFromDB(
             "SELECT modifier_id, card_id FROM player_modifiers
-             WHERE player_id = $player_id AND is_persistent = 0",
+             WHERE player_id = $player_id AND is_persistent = 0
+             AND source_player_id IS NULL", // Give Me a Hand: see giveChops
         );
 
         foreach ($modifiers as $mod) {
@@ -3231,14 +3381,27 @@ class Game extends \Bga\GameFramework\Table
      */
     public function checkTreeComplete(): string|int
     {
-        $player_id = (int) $this->getActivePlayerId();
         $this->notifyDeckCounts(); // after the roll's breaks and cleanup
 
+        // Every tree, not only the active player's: Give Me a Hand can
+        // finish another player's tree during this roll.
+        $active_id = (int) $this->getActivePlayerId();
+        $this->completeTreeIfChopped($active_id);
+        foreach ($this->getOpponentIds($active_id) as $pid) {
+            $this->completeTreeIfChopped((int) $pid);
+        }
+
+        return $this->checkForWinner() ?? NextPlayer::class;
+    }
+
+    /** Move a fully chopped tree in play to its player's cut pile and score it. */
+    private function completeTreeIfChopped(int $player_id): void
+    {
         $tree = $this->getObjectFromDB(
             "SELECT * FROM active_tree WHERE player_id = $player_id",
         );
         if (!$tree || $tree["chop_count"] < $tree["chops_required"]) {
-            return NextPlayer::class;
+            return;
         }
 
         $max_order = $this->getUniqueValueFromDB(
@@ -3285,8 +3448,6 @@ class Game extends \Bga\GameFramework\Table
                 "new_score" => $score,
             ],
         );
-
-        return $this->checkForWinner() ?? NextPlayer::class;
     }
 
     /**

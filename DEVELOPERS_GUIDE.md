@@ -122,7 +122,7 @@ Stored with `$this->bga->globals`. The constants are at the top of `Game.php`:
 | `cut_tree` | Completed trees (the score pile) |
 | `player_equipment` | Axes, gloves, boots in play |
 | `player_help` | Help cards in play (Apprentice, Long Saw and Partner) |
-| `player_modifiers` | Plus/minus cards in play (Flapjacks, Blisters, ...) |
+| `player_modifiers` | Plus/minus cards in play (Flapjacks, Blisters, ...); `source_player_id` marks a Give Me a Hand (who gets the chop) |
 
 A change to `dbmodel.sql` only applies to tables started after the upload.
 
